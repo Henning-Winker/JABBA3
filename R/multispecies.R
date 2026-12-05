@@ -11,7 +11,8 @@
 #   catch        Z[s,t] = sum_f H[s,f,t];  C[s,f,t] = K_s P[s,t] (H[s,f,t]/Z[s,t]) (1 - exp(-Z[s,t]))
 #                observed catch = sum of C over any set of species and fleets (species catch, fleet totals,
 #                unsorted mixed-species catch), lognormal with sdc
-#   process      log P[s,t+1] = log(P e^-Z + r/(m-1) P (1 - P^(m-1))) + e[s,t+1],  e[,t] ~ MVN(0, D R D)
+#   process      log P[s,t+1] = log(P e^-Z + r/(m-1) P_L (1 - P_L^(m-1))) + e[s,t+1], P_L = P[s, t - lag_s]
+#                e[,t] ~ MVN(0, D R D); AR(1): e[s,t] = rho_s e[s,t-1] + innovation with marginal SD sigma_s
 #                R = I ("none"), exchangeable ("common") or unstructured ("full")
 #   indices      log I[i,t] ~ N(log(q_i K_s P[s,t]), SE^2 + sd_i^2)
 #
@@ -122,6 +123,8 @@ jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0
 #' @param nu species deviations about the fleet trend (TRUE) or none (F proportional to q x effort x trend).
 #' @param sdc log-scale SD of the catch observations (where `se` is not given).
 #' @param se.index log-scale SE of index values where `se` is missing.
+#' @param lag production lag in years (recycled over species; JABBA3 protocol: first age with maturity >= 0.5).
+#' @param rho AR(1) persistence of the process deviations (recycled over species; e.g. [jb3_rho_gt()]).
 #' @param effort use the effort observations (FALSE: the fleet trends are informed by catch and indices only).
 #' @param effort.sd log-scale SD of the effort observations where `se` is missing, or "estimate".
 #' @param effort.creep annual effort creep (increase in fishing power per unit nominal effort), a number
@@ -129,11 +132,12 @@ jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0
 #' @export
 jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "none"), nu = TRUE,
                         sdc = 0.1, se.index = 0.2, sdi.est = TRUE, P.bound = c(0.02, 1.3),
-                        effort = TRUE, effort.sd = 0.1, effort.creep = 0){
+                        effort = TRUE, effort.sd = 0.1, effort.creep = 0, lag = 0, rho = 0){
   if(!(identical(effort.sd, "estimate") || is.numeric(effort.sd))) stop("effort.sd: a number or \"estimate\"", call. = FALSE)
   if(!(identical(effort.creep, "estimate") || is.numeric(effort.creep))) stop("effort.creep: a number or \"estimate\"", call. = FALSE)
   list(pe.corr = match.arg(pe.corr), eta = match.arg(eta), nu = isTRUE(nu), sdc = sdc, se.index = se.index,
-       sdi.est = isTRUE(sdi.est), P.bound = P.bound, effort = isTRUE(effort), effort.sd = effort.sd, effort.creep = effort.creep)
+       sdi.est = isTRUE(sdi.est), P.bound = P.bound, effort = isTRUE(effort), effort.sd = effort.sd, effort.creep = effort.creep,
+       lag = lag, rho = rho)
 }
 
 #--------------------------------------------------------------------------------------------------
@@ -168,7 +172,8 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
               fs_s = fsi[, 1], fs_f = fsi[, 2], nfs = nrow(fsi),
               r.pr = priors$r, K.pr = cbind(priors$K[, 1]/muC, priors$K[, 2:3, drop = FALSE]), bk.pr = priors$bkinit,
               sdb.pr = priors$sdb, nu.pr = priors$sd.nu, eta.pr = priors$sd.eta, sdi.pr = priors$sdi,
-              m = priors$m, pe.corr = model$pe.corr, est.eta = model$eta == "rw", est.nu = model$nu,
+              m = priors$m, lag_s = as.integer(round(rep(model$lag, length.out = S))), rho_s = rep(model$rho, length.out = S),
+              pe.corr = model$pe.corr, est.eta = model$eta == "rw", est.nu = model$nu,
               P.bound = model$P.bound)
   # parameters and starting values
   init <- .ms_inits(dat, data)
@@ -315,16 +320,21 @@ jb3ms_nll <- function(par, dat){
   for(s in seq_len(S)){
     ms <- m[s]
     mu[s, 1] <- lbk[s]
-    prod <- r[s]/(ms - 1)*P[s, -N]*(1 - P[s, -N]^(ms - 1))
+    Pl <- P[s, pmax(seq_len(N - 1) - lag_s[s], 1)]
+    prod <- r[s]/(ms - 1)*Pl*(1 - Pl^(ms - 1))
     mu[s, -1] <- log(smax(P[s, -N]*surv[s, -N] + prod, 0.001, 1e-7))
   }
   nll <- nll - sum(dn(logP[, 1], mu[, 1], sdb, TRUE))
   dev <- logP[, -1, drop = FALSE] - mu[, -1, drop = FALSE]
+  # AR(1): innovations w_t = d_t - rho d_{t-1} with SD sigma sqrt(1 - rho^2) (first transition: marginal SD)
+  inn <- dev; sdi_t <- RTMB::AD(matrix(0, S, N - 1))
+  for(s in seq_len(S)){ sdi_t[s, ] <- sdb[s]
+    if(rho_s[s] > 0 && N > 2){ inn[s, -1] <- dev[s, -1] - rho_s[s]*dev[s, -(N - 1)]; sdi_t[s, -1] <- sdb[s]*sqrt(1 - rho_s[s]^2) } }
   if(pe.corr == "none" || S == 1){
-    for(s in seq_len(S)) nll <- nll - sum(dn(dev[s, ], 0, sdb[s], TRUE))
+    for(s in seq_len(S)) nll <- nll - sum(dn(inn[s, ], 0, sdi_t[s, ], TRUE))
   } else {
     cr <- .ms_corr(tcor, S, pe.corr)
-    for(t in seq_len(N - 1)) nll <- nll - .ms_dmvn(dev[, t], sdb, cr$L)
+    for(t in seq_len(N - 1)) nll <- nll - .ms_dmvn(inn[, t], sdi_t[, t], cr$L)
   }
   # soft bounds on P (JABBA)
   pen <- smin(logP - log(P.bound[1]), 0, 1e-4) + smax(logP - log(P.bound[2]), 0, 1e-4)
