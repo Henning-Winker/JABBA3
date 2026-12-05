@@ -129,15 +129,18 @@ jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0
 #' @param effort.sd log-scale SD of the effort observations where `se` is missing, or "estimate".
 #' @param effort.creep annual effort creep (increase in fishing power per unit nominal effort), a number
 #'   (default 0, recycled over fleets) or "estimate".
+#' @param q.prior priors on index catchability in absolute units (index = q x biomass, e.g. swept-area
+#'   surveys): `NULL` (q free), a vector `c(median, logsd)` for all indices, or a matrix with one row per
+#'   index (row names = index names; unnamed rows in index order). `logsd = 0` fixes q at the median.
 #' @export
 jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "none"), nu = TRUE,
                         sdc = 0.1, se.index = 0.2, sdi.est = TRUE, P.bound = c(0.02, 1.3),
-                        effort = TRUE, effort.sd = 0.1, effort.creep = 0, lag = 0, rho = 0){
+                        effort = TRUE, effort.sd = 0.1, effort.creep = 0, lag = 0, rho = 0, q.prior = NULL){
   if(!(identical(effort.sd, "estimate") || is.numeric(effort.sd))) stop("effort.sd: a number or \"estimate\"", call. = FALSE)
   if(!(identical(effort.creep, "estimate") || is.numeric(effort.creep))) stop("effort.creep: a number or \"estimate\"", call. = FALSE)
   list(pe.corr = match.arg(pe.corr), eta = match.arg(eta), nu = isTRUE(nu), sdc = sdc, se.index = se.index,
        sdi.est = isTRUE(sdi.est), P.bound = P.bound, effort = isTRUE(effort), effort.sd = effort.sd, effort.creep = effort.creep,
-       lag = lag, rho = rho)
+       lag = lag, rho = rho, q.prior = q.prior)
 }
 
 #--------------------------------------------------------------------------------------------------
@@ -157,6 +160,14 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
   inames <- unique(ix$name); nI <- length(inames)
   isp <- if(nI) match(ix$species[match(inames, ix$name)], data$species) else integer(0)
   ise <- ifelse(is.na(ix$se), model$se.index, ix$se)
+  # index catchability priors (absolute units -> internal scale: I = q K muC P)
+  qpr <- matrix(c(0, 1, 0), max(nI, 1), 3, byrow = TRUE)
+  if(nI && !is.null(model$q.prior)){
+    qp <- model$q.prior; if(is.null(dim(qp))) qp <- matrix(qp, nI, 2, byrow = TRUE)
+    qp <- as.matrix(qp); if(!is.null(rownames(qp))) qp <- qp[match(inames, rownames(qp)), , drop = FALSE]
+    use <- !is.na(qp[, 1])
+    qpr[use, ] <- cbind(log(qp[use, 1]*muC), qp[use, 2], 1)
+  }
   # fished cells
   fsi <- which(data$fs, arr.ind = TRUE)
   jmat <- matrix(0L, S, Fl); jmat[fsi] <- seq_len(nrow(fsi))
@@ -168,7 +179,7 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
               nC = nrow(ct), logCobs = log(ct$catch/muC), Csd = csd, C_t = match(ct$year, data$years),
               cell_k = ck, cell_s = cs, cell_f = cf, cell_j = jmat[cbind(cs, cf)],
               nI = nI, logIobs = log(ix$index), I_t = match(ix$year, data$years), I_i = match(ix$name, inames),
-              I_se2 = ise^2, I_s = isp,
+              I_se2 = ise^2, I_s = isp, q.pr = qpr,
               fs_s = fsi[, 1], fs_f = fsi[, 2], nfs = nrow(fsi),
               r.pr = priors$r, K.pr = cbind(priors$K[, 1]/muC, priors$K[, 2:3, drop = FALSE]), bk.pr = priors$bkinit,
               sdb.pr = priors$sdb, nu.pr = priors$sd.nu, eta.pr = priors$sd.eta, sdi.pr = priors$sdi,
@@ -199,6 +210,9 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
   map$logaE <- factor(ax)
   map$creepE <- if(identical(model$effort.creep, "estimate")) factor(ax) else factor(rep(NA, Fl))
   if(!dat$est.sdE || !length(ef)) map$logsdE <- factor(NA)
+  qfix <- nI > 0 & dat$q.pr[seq_len(max(nI, 1)), 3] == 1 & dat$q.pr[seq_len(max(nI, 1)), 2] == 0
+  if(any(qfix)){ par$logq[qfix] <- dat$q.pr[qfix, 1]; qx <- seq_len(nI); qx[qfix] <- NA; map$logq <- factor(qx)
+    dat$q.pr[qfix, 3] <- 0 }
   if(nI == 0){ map$logq <- factor(NA); map$logsdi <- factor(NA) }
   else if(!model$sdi.est) map$logsdi <- factor(rep(NA, nI))
   if(model$pe.corr == "none" || S == 1) map$tcor <- factor(rep(NA, length(par$tcor)))
@@ -343,6 +357,7 @@ jb3ms_nll <- function(par, dat){
   if(nI > 0){
     logIobs <- RTMB::OBS(logIobs)
     q <- exp(logq); sdi <- exp(logsdi)
+    nll <- nll - sum(q.pr[, 3]*dn(logq, q.pr[, 1], pmax(q.pr[, 2], 1e-6), TRUE))
     if(sdi.pr[3] == 1) nll <- nll - sum(dn(logsdi, log(sdi.pr[1]), sdi.pr[2], TRUE))
     else nll <- nll - sum(0.001*(-2*logsdi) - 0.001*exp(-2*logsdi))         # JABBA gamma(0.001, 0.001) on 1/sdi^2
     Ihat <- RTMB::AD(numeric(length(logIobs)))
@@ -416,6 +431,15 @@ jb3ms_ts <- function(fit){
   out <- rbind(get("BBmsy"), get("HHmsy"), get("Cs", fit$setup$muC))
   out$qname <- c(BBmsy = "B/Bmsy", HHmsy = "H/Hmsy", Cs = "Catch")[out$qname]
   out
+}
+
+#' Index catchabilities of a multi-species fit, in absolute units (index = q x biomass)
+#' @export
+jb3ms_q <- function(fit){
+  lp <- fit$obj$env$last.par.best; st <- fit$setup
+  lq <- if(any(names(lp) == "logq")) lp[names(lp) == "logq"] else st$par$logq
+  if(length(lq) < st$dat$nI){ lq <- st$par$logq; lq[!is.na(st$map$logq)] <- lp[names(lp) == "logq"] }
+  stats::setNames(exp(lq)/st$muC, st$inames)
 }
 
 #' Terminal status and reference points of a multi-species fit
