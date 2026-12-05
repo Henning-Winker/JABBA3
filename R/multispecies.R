@@ -14,7 +14,7 @@
 #   process      log P[s,t+1] = log(P e^-Z + r/(m-1) P_L (1 - P_L^(m-1))) + e[s,t+1], P_L = P[s, t - lag_s]
 #                e[,t] ~ MVN(0, D R D); AR(1): e[s,t] = rho_s e[s,t-1] + innovation with marginal SD sigma_s
 #                R = I ("none"), exchangeable ("common") or unstructured ("full")
-#   indices      log I[i,t] ~ N(log(q_i K_s P[s,t]), SE^2 + sd_i^2)
+#   indices      log I[i,t] ~ N(log(q_i sum_{s in i} K_s P[s,t]), SE^2 + sd_i^2)  (species or group index)
 #
 # Units: catch and K are scaled internally by the mean observed catch (all observations).
 
@@ -28,6 +28,7 @@
 #'   trend `eta` (the relative F trend shared by the species of the fleet). Missing years are
 #'   interpolated on the log scale.
 #' @param indices data frame with `year`, `species`, `index`, `name` and optionally `se` (log-scale).
+#'   `species` may name a group in `groups`: a species-combined index of the summed biomass.
 #' @param groups named list of species vectors for mixed catch.
 #' @param fleets.species optional logical matrix species x fleets of the combinations that are fished;
 #'   default: those that appear in the catch.
@@ -132,15 +133,18 @@ jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0
 #' @param q.prior priors on index catchability in absolute units (index = q x biomass, e.g. swept-area
 #'   surveys): `NULL` (q free), a vector `c(median, logsd)` for all indices, or a matrix with one row per
 #'   index (row names = index names; unnamed rows in index order). `logsd = 0` fixes q at the median.
+#' @param q.ratio priors on catchability ratios between indices (vessel or gear changes, e.g. from
+#'   calibration experiments or a state-space index comparison): a data frame with `num`, `den`
+#'   (index names), `median` (q_num/q_den) and `logsd`.
 #' @export
 jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "none"), nu = TRUE,
                         sdc = 0.1, se.index = 0.2, sdi.est = TRUE, P.bound = c(0.02, 1.3),
-                        effort = TRUE, effort.sd = 0.1, effort.creep = 0, lag = 0, rho = 0, q.prior = NULL){
+                        effort = TRUE, effort.sd = 0.1, effort.creep = 0, lag = 0, rho = 0, q.prior = NULL, q.ratio = NULL){
   if(!(identical(effort.sd, "estimate") || is.numeric(effort.sd))) stop("effort.sd: a number or \"estimate\"", call. = FALSE)
   if(!(identical(effort.creep, "estimate") || is.numeric(effort.creep))) stop("effort.creep: a number or \"estimate\"", call. = FALSE)
   list(pe.corr = match.arg(pe.corr), eta = match.arg(eta), nu = isTRUE(nu), sdc = sdc, se.index = se.index,
        sdi.est = isTRUE(sdi.est), P.bound = P.bound, effort = isTRUE(effort), effort.sd = effort.sd, effort.creep = effort.creep,
-       lag = lag, rho = rho, q.prior = q.prior)
+       lag = lag, rho = rho, q.prior = q.prior, q.ratio = q.ratio)
 }
 
 #--------------------------------------------------------------------------------------------------
@@ -158,7 +162,13 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
   ix <- data$indices
   if(is.null(ix) || !nrow(ix)){ nI <- 0L; ix <- data.frame(year = integer(0), species = character(0), index = numeric(0), name = character(0), se = numeric(0)) }
   inames <- unique(ix$name); nI <- length(inames)
-  isp <- if(nI) match(ix$species[match(inames, ix$name)], data$species) else integer(0)
+  # index membership: a species, or a group (species-combined index of the summed biomass)
+  Imem <- matrix(0, max(nI, 1), S)
+  if(nI) for(i in seq_len(nI)){ sp_i <- ix$species[match(inames[i], ix$name)]
+    mem <- if(sp_i %in% names(data$groups)) data$groups[[sp_i]] else sp_i
+    if(!all(mem %in% data$species)) stop("index species not in species or groups: ", sp_i, call. = FALSE)
+    Imem[i, match(mem, data$species)] <- 1 }
+  isp <- if(nI) apply(Imem[seq_len(nI), , drop = FALSE], 1, function(z) which(z > 0)[1]) else integer(0)
   ise <- ifelse(is.na(ix$se), model$se.index, ix$se)
   # index catchability priors (absolute units -> internal scale: I = q K muC P)
   qpr <- matrix(c(0, 1, 0), max(nI, 1), 3, byrow = TRUE)
@@ -168,6 +178,11 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
     use <- !is.na(qp[, 1])
     qpr[use, ] <- cbind(log(qp[use, 1]*muC), qp[use, 2], 1)
   }
+  qr <- matrix(0, 1, 4); nqr <- 0L
+  if(nI && !is.null(model$q.ratio)){ r0 <- as.data.frame(model$q.ratio)
+    a <- match(r0$num, inames); b <- match(r0$den, inames)
+    if(anyNA(c(a, b))) stop("q.ratio: unknown index names", call. = FALSE)
+    qr <- cbind(a, b, log(r0$median), r0$logsd); nqr <- nrow(qr) }
   # fished cells
   fsi <- which(data$fs, arr.ind = TRUE)
   jmat <- matrix(0L, S, Fl); jmat[fsi] <- seq_len(nrow(fsi))
@@ -179,7 +194,7 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
               nC = nrow(ct), logCobs = log(ct$catch/muC), Csd = csd, C_t = match(ct$year, data$years),
               cell_k = ck, cell_s = cs, cell_f = cf, cell_j = jmat[cbind(cs, cf)],
               nI = nI, logIobs = log(ix$index), I_t = match(ix$year, data$years), I_i = match(ix$name, inames),
-              I_se2 = ise^2, I_s = isp, q.pr = qpr,
+              I_se2 = ise^2, I_s = isp, Imem = Imem, q.pr = qpr, nqr = nqr, qr = qr,
               fs_s = fsi[, 1], fs_f = fsi[, 2], nfs = nrow(fsi),
               r.pr = priors$r, K.pr = cbind(priors$K[, 1]/muC, priors$K[, 2:3, drop = FALSE]), bk.pr = priors$bkinit,
               sdb.pr = priors$sdb, nu.pr = priors$sd.nu, eta.pr = priors$sd.eta, sdi.pr = priors$sdi,
@@ -252,8 +267,9 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
       if(any(ok)) lqE[s, f] <- mean(log(pmin(c[ok]/(K*P[ok]), 0.9)) - base[f, ok])
     }
   }
-  logq <- if(dat$nI) vapply(seq_len(dat$nI), function(i){ w <- dat$I_i == i; s <- dat$I_s[i]
-    mean(dat$logIobs[w] - logP[s, dat$I_t[w]] - log(dat$K.pr[s, 1])) }, 0) else 0
+  logq <- if(dat$nI) vapply(seq_len(dat$nI), function(i){ w <- dat$I_i == i
+    Bt <- colSums(dat$Imem[i, ]*dat$K.pr[, 1]*exp(logP))
+    mean(dat$logIobs[w] - log(Bt[dat$I_t[w]])) }, 0) else 0
   list(logP = logP, lqE = lqE, logq = logq, logaE = logaE, eta = eta0)
 }
 
@@ -358,10 +374,13 @@ jb3ms_nll <- function(par, dat){
     logIobs <- RTMB::OBS(logIobs)
     q <- exp(logq); sdi <- exp(logsdi)
     nll <- nll - sum(q.pr[, 3]*dn(logq, q.pr[, 1], pmax(q.pr[, 2], 1e-6), TRUE))
+    if(nqr > 0) for(k in seq_len(nqr)) nll <- nll - dn(logq[qr[k, 1]] - logq[qr[k, 2]], qr[k, 3], qr[k, 4], TRUE)
     if(sdi.pr[3] == 1) nll <- nll - sum(dn(logsdi, log(sdi.pr[1]), sdi.pr[2], TRUE))
     else nll <- nll - sum(0.001*(-2*logsdi) - 0.001*exp(-2*logsdi))         # JABBA gamma(0.001, 0.001) on 1/sdi^2
     Ihat <- RTMB::AD(numeric(length(logIobs)))
-    for(o in seq_along(logIobs)){ i <- I_i[o]; s <- I_s[i]; Ihat[o] <- logq[i] + logK[s] + logP[s, I_t[o]] }
+    KP <- P*K                                             # biomass by species and year (scaled)
+    for(o in seq_along(logIobs)){ i <- I_i[o]; mem <- which(Imem[i, ] > 0)
+      Ihat[o] <- logq[i] + log(sum(KP[mem, I_t[o]])) }
     nll <- nll - sum(dn(logIobs, Ihat, sqrt(I_se2 + sdi[I_i]^2), TRUE))
     RTMB::REPORT(Ihat)
   }
@@ -386,17 +405,34 @@ jb3ms_nll <- function(par, dat){
 #' @return a `jb3ms` fit.
 #' @export
 jabba3_ms <- function(data, priors = jb3ms_priors(data), model = jb3ms_model(), sdreport = TRUE,
-                      control = list(eval.max = 2000, iter.max = 2000), silent = TRUE){
+                      control = list(eval.max = 2000, iter.max = 2000), silent = TRUE, nstart = 1, jitter = 0.5, seed = 1){
   st <- .ms_setup(data, priors, model)
   dat <- st$dat
   f <- function(p) jb3ms_nll(p, dat)
   obj <- RTMB::MakeADFun(f, st$par, map = st$map, random = st$random, silent = silent)
-  opt <- stats::nlminb(obj$par, obj$fn, obj$gr, control = control)
+  p0 <- obj$par; full0 <- obj$env$par
+  fit1 <- function(start){
+    obj$env$last.par.best <- full0; obj$env$value.best <- Inf        # inner problem restarts from the initial random effects
+    o <- try(suppressWarnings(stats::nlminb(start, obj$fn, obj$gr, control = control)), silent = TRUE)
+    if(inherits(o, "try-error") || !is.finite(o$objective)) return(NULL)
+    o$maxgrad <- max(abs(obj$gr(o$par))); o }
+  opt <- fit1(p0); best.full <- obj$env$last.par.best
+  if(nstart > 1){                                            # jittered starts for K and r; keep the best well-converged fit
+    set.seed(seed); jj <- names(p0) %in% c("logK", "logr")
+    for(k in 2:nstart){ s0 <- p0; s0[jj] <- s0[jj] + stats::runif(sum(jj), -jitter, jitter)
+      o <- fit1(s0); if(is.null(o)) next
+      better <- is.null(opt) || (o$maxgrad < 1 && (opt$maxgrad >= 1 || o$objective < opt$objective - 1e-6))
+      if(better){ opt <- o; best.full <- obj$env$last.par.best } }
+  }
+  if(is.null(opt)) stop("optimisation failed from all starts", call. = FALSE)
+  if(nstart > 1){ obj$env$last.par.best <- best.full; obj$env$value.best <- Inf; obj$fn(opt$par)
+    obj$env$last.par.best <- obj$env$last.par; obj$env$value.best <- opt$objective }
   # Newton steps for a tighter optimum (as jabba3)
   for(k in 1:3){ g <- obj$gr(opt$par); h <- try(stats::optimHess(opt$par, obj$fn, obj$gr), silent = TRUE)
     if(inherits(h, "try-error")) break
     st2 <- try(solve(h, g), silent = TRUE); if(inherits(st2, "try-error")) break
     p2 <- opt$par - st2; f2 <- obj$fn(p2); if(is.finite(f2) && f2 <= opt$objective){ opt$par <- p2; opt$objective <- f2 } else break }
+  obj$fn(opt$par); obj$env$last.par.best <- obj$env$last.par; obj$env$value.best <- opt$objective
   grad <- max(abs(obj$gr(opt$par)))
   rep <- obj$report(obj$env$last.par.best)
   sdr <- if(sdreport) try(RTMB::sdreport(obj), silent = TRUE) else NULL
