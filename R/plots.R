@@ -693,6 +693,9 @@ jbplot_retro <- function(retro, type = c("B/Bmsy", "F/Fmsy", "B", "F"), ncol = N
 }
 
 #' Hindcast cross-validation plot with MASE
+#'
+#' The reference run (black) is drawn with its 95\% confidence interval of the expected index as a grey band, the
+#' peeled runs (coloured) with their one-year-ahead predictions (points), and the observations as open circles.
 #' @param hc output of \code{\link{jb3_hindcast}()}
 #' @param nyears years before the hindcast horizon to show
 #' @param adj also show MASE.adj in the facet labels
@@ -710,7 +713,11 @@ jbplot_hcxval <- function(hc, nyears = 5, adj = FALSE, ncol = NULL, indices = NU
   ob <- d[d$peel == 0 & is.finite(d$obs), ]
   lab <- stats::setNames(if(adj) sprintf("%s\nMASE = %.2f (adj. %.2f)", ms$index, ms$MASE, ms$MASE.adj) else
     sprintf("%s\nMASE = %.2f", ms$index, ms$MASE), ms$index)
-  p <- ggplot2::ggplot(ln, ggplot2::aes(.data$year, .data$hat, colour = .data$run)) +
+  band <- if(all(c("lci", "uci") %in% names(d))) d[d$peel == 0 & is.finite(d$lci) & is.finite(d$uci), ] else d[0, ]
+  p <- ggplot2::ggplot(ln, ggplot2::aes(.data$year, .data$hat, colour = .data$run))
+  if(nrow(band)) p <- p + ggplot2::geom_ribbon(data = band, ggplot2::aes(x = .data$year, ymin = .data$lci, ymax = .data$uci),
+                                               inherit.aes = FALSE, fill = "grey80", colour = NA)
+  p <- p +
     ggplot2::geom_line(data = ob, ggplot2::aes(y = .data$obs), linetype = 2, colour = "grey60") +
     ggplot2::geom_point(data = ob, ggplot2::aes(y = .data$obs), shape = 21, colour = "black", fill = "white", size = 2.8) +
     ggplot2::geom_line(linewidth = 0.6) + ggplot2::geom_point(data = pr, size = 2) +
