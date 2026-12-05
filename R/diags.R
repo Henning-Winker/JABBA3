@@ -81,7 +81,9 @@ jb3_hindcast <- function(fit, n = 5, MAE.base.adj = 0.1){
   }))
   obs <- ix0[, c("index", "year", "obs")]
   pred <- merge(pred, obs, by = c("index", "year"), all.x = TRUE)
-  r0 <- data.frame(index = ix0$index, year = ix0$year, hat = ix0$hat, peel = 0, obs = ix0$obs)
+  r0 <- data.frame(index = ix0$index, year = ix0$year, hat = ix0$hat, peel = 0, obs = ix0$obs,
+                   lci = if(!is.null(ix0$lci)) ix0$lci else NA, uci = if(!is.null(ix0$uci)) ix0$uci else NA)
+  if(!is.null(pred) && nrow(pred)) { pred$lci <- NA; pred$uci <- NA }
   pred <- rbind(r0, pred[, names(r0)])
   ty <- yrs[N]; ev <- ty - c(0, seq_len(n))
   mase <- do.call(rbind, lapply(split(pred, pred$index), function(di){
