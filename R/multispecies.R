@@ -1,0 +1,408 @@
+# Multi-species JABBA3 (prototype)
+#
+# S species states (Pella-Tomlinson, annual) linked through the fishery:
+#
+#   harvest      log H[s,f,t] = lqE[s,f] + log E[f,t] + eta[f,t] + nu[s,f,t]
+#                eta[f,t] ~ RW(sd_eta[f])   common trend of fleet f (effort creep; the F trend when E is unknown)
+#                nu[s,f,t] ~ N(0, sd_nu[f]) species deviations about that trend
+#                (the "Robin Hood" penalty of Punt et al. 2011, eq. 3, as random effects)
+#   catch        Z[s,t] = sum_f H[s,f,t];  C[s,f,t] = K_s P[s,t] (H[s,f,t]/Z[s,t]) (1 - exp(-Z[s,t]))
+#                observed catch = sum of C over any set of species and fleets (species catch, fleet totals,
+#                unsorted mixed-species catch), lognormal with sdc
+#   process      log P[s,t+1] = log(P e^-Z + r/(m-1) P (1 - P^(m-1))) + e[s,t+1],  e[,t] ~ MVN(0, D R D)
+#                R = I ("none"), exchangeable ("common") or unstructured ("full")
+#   indices      log I[i,t] ~ N(log(q_i K_s P[s,t]), SE^2 + sd_i^2)
+#
+# Units: catch and K are scaled internally by the mean observed catch (all observations).
+
+#--------------------------------------------------------------------------------------------------
+#' Data for multi-species JABBA3
+#'
+#' @param catch data frame with `year`, `fleet`, `species` and `catch` (and optionally `se`, log-scale).
+#'   `species` is a species name or the name of a group in `groups` (catch not sorted by species);
+#'   `fleet` may be `NA` (catch of all fleets of the species).
+#' @param effort data frame with `year`, `fleet`, `effort`; fleets without effort get only the common
+#'   trend `eta` (the relative F trend shared by the species of the fleet). Missing years are
+#'   interpolated on the log scale.
+#' @param indices data frame with `year`, `species`, `index`, `name` and optionally `se` (log-scale).
+#' @param groups named list of species vectors for mixed catch.
+#' @param fleets.species optional logical matrix species x fleets of the combinations that are fished;
+#'   default: those that appear in the catch.
+#' @return a `jb3ms_data` list.
+#' @export
+jb3ms_data <- function(catch, effort = NULL, indices = NULL, groups = list(), species = NULL, fleets = NULL,
+                       years = NULL, fleets.species = NULL){
+  catch <- as.data.frame(catch)
+  if(is.null(catch$fleet)) catch$fleet <- NA
+  species <- species %||% setdiff(unique(c(catch$species, indices$species, unlist(groups))), c(names(groups), NA))
+  fleets <- fleets %||% sort(unique(stats::na.omit(c(catch$fleet, effort$fleet))))
+  years <- years %||% seq(min(catch$year), max(catch$year))
+  S <- length(species); Fl <- length(fleets); N <- length(years)
+  bad <- setdiff(unique(catch$species), c(species, names(groups)))
+  if(length(bad)) stop("catch species not in species or groups: ", paste(bad, collapse = ", "), call. = FALSE)
+  # fished combinations
+  if(is.null(fleets.species)){
+    fs <- matrix(FALSE, S, Fl, dimnames = list(species, fleets))
+    for(k in seq_len(nrow(catch))){
+      ss <- if(catch$species[k] %in% names(groups)) groups[[catch$species[k]]] else catch$species[k]
+      ff <- if(is.na(catch$fleet[k])) fleets else catch$fleet[k]
+      fs[ss, ff] <- fs[ss, ff] | (catch$catch[k] > 0)
+    }
+  } else fs <- fleets.species[species, fleets, drop = FALSE]
+  # log effort (relative to its mean), interpolated
+  lE <- matrix(0, Fl, N, dimnames = list(fleets, years)); hasE <- stats::setNames(rep(FALSE, Fl), fleets)
+  if(!is.null(effort)) for(f in intersect(fleets, unique(effort$fleet))){
+    d <- effort[effort$fleet == f & effort$effort > 0 & effort$year %in% years, ]
+    if(nrow(d) < 2) next
+    le <- stats::approx(d$year, log(d$effort), xout = years, rule = 2)$y
+    lE[f, ] <- le - mean(le); hasE[f] <- TRUE
+  }
+  # catch observations: one row per observation, cells (s, f) summed
+  catch <- catch[catch$year %in% years & !is.na(catch$catch) & catch$catch > 0, ]
+  cells <- lapply(seq_len(nrow(catch)), function(k){
+    ss <- if(catch$species[k] %in% names(groups)) match(groups[[catch$species[k]]], species) else match(catch$species[k], species)
+    ff <- if(is.na(catch$fleet[k])) seq_len(Fl) else match(catch$fleet[k], fleets)
+    g <- expand.grid(s = ss, f = ff); g[fs[cbind(g$s, g$f)], , drop = FALSE]
+  })
+  if(!is.null(indices)){
+    indices <- as.data.frame(indices)
+    indices <- indices[indices$year %in% years & !is.na(indices$index) & indices$index > 0, ]
+    if(is.null(indices$name)) indices$name <- paste0(indices$species, ".I")
+    if(is.null(indices$se)) indices$se <- NA
+  }
+  structure(list(species = species, fleets = fleets, years = years, S = S, Fl = Fl, N = N, fs = fs,
+                 lE = lE, hasE = hasE, catch = catch, cells = cells, indices = indices, groups = groups),
+            class = "jb3ms_data")
+}
+
+#--------------------------------------------------------------------------------------------------
+#' Priors for multi-species JABBA3
+#'
+#' Each entry is c(median, log.sd, on) or a matrix with one such row per species (rows named by species).
+#' `K = NA` sets the median to 8 x the maximum species catch (from the species catch, or the
+#' group catch shared equally where only mixed catch is known).
+#' @export
+jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0.9, 0.25, 1),
+                         sdb = c(0.1, 0.5, 1), sd.nu = c(0.2, 0.5, 1), sd.eta = c(0.1, 0.5, 1),
+                         sdi = c(0.1, 1, 0), m = 2){
+  sp <- data$species
+  bysp <- function(x){ x <- if(is.matrix(x)) x[sp, , drop = FALSE] else matrix(x, length(sp), 3, byrow = TRUE)
+    rownames(x) <- sp; x }
+  K <- bysp(K)
+  if(anyNA(K[, 1])){ mc <- .ms_maxcatch(data); K[is.na(K[, 1]), 1] <- 8*mc[is.na(K[, 1])] }
+  list(r = bysp(r), K = K, bkinit = bysp(bkinit), sdb = bysp(sdb), sd.nu = sd.nu, sd.eta = sd.eta, sdi = sdi,
+       m = stats::setNames(rep(m, length.out = length(sp)), sp))
+}
+
+# max annual catch by species: species catch where known, else mixed catch shared equally among the group
+.ms_maxcatch <- function(data){
+  ct <- data$catch; S <- data$S
+  tot <- matrix(0, S, data$N)
+  for(k in seq_len(nrow(ct))){
+    cl <- data$cells[[k]]; if(!nrow(cl)) next
+    ss <- unique(cl$s); t <- match(ct$year[k], data$years)
+    tot[ss, t] <- tot[ss, t] + ct$catch[k]/length(ss)
+  }
+  stats::setNames(apply(tot, 1, max), data$species)
+}
+
+#--------------------------------------------------------------------------------------------------
+#' Model settings for multi-species JABBA3
+#'
+#' @param pe.corr process-error correlation among species: "none", "common" (one correlation) or "full".
+#' @param eta common fleet trend: "rw" (random walk) or "none".
+#' @param nu species deviations about the fleet trend (TRUE) or none (F proportional to q x effort x trend).
+#' @param sdc log-scale SD of the catch observations (where `se` is not given).
+#' @param se.index log-scale SE of index values where `se` is missing.
+#' @export
+jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "none"), nu = TRUE,
+                        sdc = 0.1, se.index = 0.2, sdi.est = TRUE, P.bound = c(0.02, 1.3)){
+  list(pe.corr = match.arg(pe.corr), eta = match.arg(eta), nu = isTRUE(nu), sdc = sdc, se.index = se.index,
+       sdi.est = isTRUE(sdi.est), P.bound = P.bound)
+}
+
+#--------------------------------------------------------------------------------------------------
+.ms_setup <- function(data, priors, model){
+  S <- data$S; Fl <- data$Fl; N <- data$N
+  ct <- data$catch
+  muC <- mean(ct$catch)
+  # flattened catch cells
+  ncell <- vapply(data$cells, nrow, 1L)
+  keep <- ncell > 0; ct <- ct[keep, , drop = FALSE]; cells <- data$cells[keep]; ncell <- ncell[keep]
+  cs <- unlist(lapply(cells, `[[`, "s")); cf <- unlist(lapply(cells, `[[`, "f"))
+  ck <- rep(seq_along(cells), ncell)
+  csd <- if(!is.null(ct$se)) ifelse(is.na(ct$se), model$sdc, ct$se) else rep(model$sdc, nrow(ct))
+  # indices
+  ix <- data$indices
+  if(is.null(ix) || !nrow(ix)){ nI <- 0L; ix <- data.frame(year = integer(0), species = character(0), index = numeric(0), name = character(0), se = numeric(0)) }
+  inames <- unique(ix$name); nI <- length(inames)
+  isp <- if(nI) match(ix$species[match(inames, ix$name)], data$species) else integer(0)
+  ise <- ifelse(is.na(ix$se), model$se.index, ix$se)
+  # fished cells
+  fsi <- which(data$fs, arr.ind = TRUE)
+  jmat <- matrix(0L, S, Fl); jmat[fsi] <- seq_len(nrow(fsi))
+  dat <- list(S = S, Fl = Fl, N = N, lE = data$lE,
+              nC = nrow(ct), logCobs = log(ct$catch/muC), Csd = csd, C_t = match(ct$year, data$years),
+              cell_k = ck, cell_s = cs, cell_f = cf, cell_j = jmat[cbind(cs, cf)],
+              nI = nI, logIobs = log(ix$index), I_t = match(ix$year, data$years), I_i = match(ix$name, inames),
+              I_se2 = ise^2, I_s = isp,
+              fs_s = fsi[, 1], fs_f = fsi[, 2], nfs = nrow(fsi),
+              r.pr = priors$r, K.pr = cbind(priors$K[, 1]/muC, priors$K[, 2:3, drop = FALSE]), bk.pr = priors$bkinit,
+              sdb.pr = priors$sdb, nu.pr = priors$sd.nu, eta.pr = priors$sd.eta, sdi.pr = priors$sdi,
+              m = priors$m, pe.corr = model$pe.corr, est.eta = model$eta == "rw", est.nu = model$nu,
+              P.bound = model$P.bound)
+  # parameters and starting values
+  init <- .ms_inits(dat, data)
+  par <- list(logK = log(dat$K.pr[, 1]), logr = log(dat$r.pr[, 1]), lbk = log(dat$bk.pr[, 1]),
+              logsdb = log(dat$sdb.pr[, 1]),
+              lqE = init$lqE, logsd_eta = rep(log(dat$eta.pr[1]), Fl), logsd_nu = rep(log(dat$nu.pr[1]), Fl),
+              logq = init$logq, logsdi = rep(log(0.1), max(nI, 1)),
+              tcor = if(model$pe.corr == "full") rep(0, S*(S - 1)/2) else 0,
+              logP = init$logP, eta = matrix(0, Fl, N), nu = array(0, c(S, Fl, N)))
+  map <- list()
+  lq <- matrix(NA, S, Fl); lq[fsi] <- seq_len(nrow(fsi)); map$lqE <- factor(lq)
+  par$lqE[is.na(lq)] <- 0
+  nuix <- array(NA, c(S, Fl, N)); for(j in seq_len(nrow(fsi))) nuix[fsi[j, 1], fsi[j, 2], ] <- (j - 1)*N + seq_len(N)
+  if(!model$nu){ map$nu <- factor(rep(NA, S*Fl*N)); map$logsd_nu <- factor(rep(NA, Fl)) } else map$nu <- factor(nuix)
+  usedf <- sort(unique(fsi[, 2]))
+  if(model$eta == "none"){ map$eta <- factor(rep(NA, Fl*N)); map$logsd_eta <- factor(rep(NA, Fl)) } else {
+    ex <- matrix(NA, Fl, N); ex[usedf, ] <- seq_len(length(usedf)*N); map$eta <- factor(ex)
+    sx <- rep(NA, Fl); sx[usedf] <- seq_along(usedf); map$logsd_eta <- factor(sx) }
+  if(model$nu){ sx <- rep(NA, Fl); sx[usedf] <- seq_along(usedf); map$logsd_nu <- factor(sx) }
+  if(nI == 0){ map$logq <- factor(NA); map$logsdi <- factor(NA) }
+  else if(!model$sdi.est) map$logsdi <- factor(rep(NA, nI))
+  if(model$pe.corr == "none" || S == 1) map$tcor <- factor(rep(NA, length(par$tcor)))
+  for(nm in c("logr", "logK", "lbk", "logsdb")){                     # parameters fixed at the prior median (on = 0)
+    pr <- switch(nm, logr = dat$r.pr, logK = dat$K.pr, lbk = dat$bk.pr, logsdb = dat$sdb.pr)
+    if(any(pr[, 3] == 0) && all(pr[, 3] == 0)) map[[nm]] <- factor(rep(NA, S))
+  }
+  random <- c("logP", if(model$eta == "rw") "eta", if(model$nu) "nu")
+  list(dat = dat, par = par, map = map, random = random, muC = muC, inames = inames)
+}
+
+# deterministic starting values: species catch (groups shared equally) at the prior K, r, bkinit
+.ms_inits <- function(dat, data){
+  S <- dat$S; Fl <- dat$Fl; N <- dat$N
+  Cs <- matrix(0, S, N); Csf <- array(0, c(S, Fl, N))
+  for(k in seq_len(dat$nC)){
+    w <- dat$cell_k == k; n <- sum(w); t <- dat$C_t[k]
+    for(j in which(w)){ Csf[dat$cell_s[j], dat$cell_f[j], t] <- Csf[dat$cell_s[j], dat$cell_f[j], t] + exp(dat$logCobs[k])/n }
+  }
+  Cs <- apply(Csf, c(1, 3), sum)
+  logP <- matrix(0, S, N); lqE <- matrix(0, S, Fl)
+  for(s in seq_len(S)){
+    K <- dat$K.pr[s, 1]; r <- dat$r.pr[s, 1]; m <- dat$m[s]
+    for(it in 1:15){
+      P <- numeric(N); P[1] <- dat$bk.pr[s, 1]
+      for(t in 2:N) P[t] <- max(P[t-1] + r/(m - 1)*P[t-1]*(1 - P[t-1]^(m - 1)) - Cs[s, t-1]/K, 0.05)
+      if(mean(P <= 0.051) < 0.1) break; K <- 1.5*K
+    }
+    logP[s, ] <- log(P)
+    for(f in seq_len(Fl)){
+      c <- Csf[s, f, ]; ok <- c > 0
+      if(any(ok)) lqE[s, f] <- mean(log(pmin(c[ok]/(K*P[ok]), 0.9)) - dat$lE[f, ok])
+    }
+  }
+  logq <- if(dat$nI) vapply(seq_len(dat$nI), function(i){ w <- dat$I_i == i; s <- dat$I_s[i]
+    mean(dat$logIobs[w] - logP[s, dat$I_t[w]] - log(dat$K.pr[s, 1])) }, 0) else 0
+  list(logP = logP, lqE = lqE, logq = logq)
+}
+
+# correlation matrix (R) and its lower Cholesky factor (Lr), element by element (AD-safe)
+# "common": exchangeable correlation rho in (-1/(S-1), 1); "full": R = Lr Lr' with Lr the row-normalised
+# lower-triangular matrix of the unconstrained parameters (unit diagonal before normalising)
+.ms_corr <- function(tcor, S, type){
+  R <- RTMB::AD(matrix(0, S, S)); Lr <- RTMB::AD(matrix(0, S, S))
+  if(type == "common"){
+    lo <- -1/(S - 1); rho <- lo + (1 - lo)/(1 + exp(-tcor[1]))
+    for(i in 1:S) for(j in 1:S) R[i, j] <- if(i == j) 1 + 0*rho else rho
+    for(j in 1:S){                                          # Cholesky by loops
+      sjj <- R[j, j]; if(j > 1) for(k in 1:(j - 1)) sjj <- sjj - Lr[j, k]^2
+      Lr[j, j] <- sqrt(sjj)
+      if(j < S) for(i in (j + 1):S){ sij <- R[i, j]; if(j > 1) for(k in 1:(j - 1)) sij <- sij - Lr[i, k]*Lr[j, k]
+        Lr[i, j] <- sij/Lr[j, j] }
+    }
+  } else {
+    k <- 0
+    for(i in 1:S){ Lr[i, i] <- 1 + 0*tcor[1]; if(i > 1) for(j in 1:(i - 1)){ k <- k + 1; Lr[i, j] <- tcor[k] } }
+    for(i in 1:S){ ss <- 0*tcor[1]; for(j in 1:i) ss <- ss + Lr[i, j]^2
+      for(j in 1:i) Lr[i, j] <- Lr[i, j]/sqrt(ss) }
+    for(i in 1:S) for(j in 1:S){ rij <- 0*tcor[1]; for(k in 1:min(i, j)) rij <- rij + Lr[i, k]*Lr[j, k]; R[i, j] <- rij }
+  }
+  list(R = R, L = Lr)
+}
+
+# log density of x ~ MVN(0, D R D) with D = diag(sd), from the Cholesky factor L of R (forward substitution)
+.ms_dmvn <- function(x, sd, L){
+  S <- length(sd); z <- 0*x
+  for(i in 1:S){ zi <- x[i]/sd[i]; if(i > 1) for(k in 1:(i - 1)) zi <- zi - L[i, k]*z[k]; z[i] <- zi/L[i, i] }
+  ld <- 0*sd[1]; for(i in 1:S) ld <- ld + log(sd[i]) + log(L[i, i])
+  -0.5*S*log(2*pi) - ld - 0.5*sum(z^2)
+}
+
+#--------------------------------------------------------------------------------------------------
+jb3ms_nll <- function(par, dat){
+  RTMB::getAll(par, dat, warn = FALSE)
+  logCobs <- RTMB::OBS(logCobs)
+  dn <- RTMB::dnorm; smax <- .smax; smin <- .smin
+  nll <- 0
+  K <- exp(logK); r <- exp(logr); sdb <- exp(logsdb)
+  nll <- nll - sum(r.pr[, 3]*dn(logr, log(r.pr[, 1]), r.pr[, 2], TRUE)) - sum(K.pr[, 3]*dn(logK, log(K.pr[, 1]), K.pr[, 2], TRUE)) -
+    sum(bk.pr[, 3]*dn(lbk, log(bk.pr[, 1]), bk.pr[, 2], TRUE)) - sum(sdb.pr[, 3]*dn(logsdb, log(sdb.pr[, 1]), sdb.pr[, 2], TRUE))
+  #--- harvest rates
+  P <- exp(logP)
+  # harvest rate of each fished (species, fleet) cell j: row j of Hc
+  Hc <- RTMB::AD(matrix(0, nfs, N))
+  Z <- RTMB::AD(matrix(0, S, N))
+  for(j in seq_len(nfs)){ s <- fs_s[j]; f <- fs_f[j]
+    Hc[j, ] <- exp(lqE[s, f] + lE[f, ] + eta[f, ] + nu[s, f, ])
+    Z[s, ] <- Z[s, ] + Hc[j, ] }
+  Z <- smin(Z, 5, 1e-4)
+  surv <- exp(-Z)
+  # random effects of the harvest
+  if(est.eta){ sde <- exp(logsd_eta)
+    for(f in unique(fs_f)){ nll <- nll - dn(eta[f, 1], 0, sde[f], TRUE) - sum(dn(eta[f, -1], eta[f, -N], sde[f], TRUE)) }
+    if(eta.pr[3] == 1) nll <- nll - sum(dn(logsd_eta[unique(fs_f)], log(eta.pr[1]), eta.pr[2], TRUE)) }
+  if(est.nu){ sdn <- exp(logsd_nu)
+    for(j in seq_len(nfs)) nll <- nll - sum(dn(nu[fs_s[j], fs_f[j], ], 0, sdn[fs_f[j]], TRUE))
+    if(nu.pr[3] == 1) nll <- nll - sum(dn(logsd_nu[unique(fs_f)], log(nu.pr[1]), nu.pr[2], TRUE)) }
+  #--- predicted catch by cell and the catch likelihood
+  Cfrac <- (1 - surv)/Z                                   # catch per unit H and biomass
+  Ccell <- RTMB::AD(numeric(length(logCobs)))
+  for(j in seq_along(cell_k)){ k <- cell_k[j]; s <- cell_s[j]; t <- C_t[k]
+    Ccell[k] <- Ccell[k] + K[s]*P[s, t]*Hc[cell_j[j], t]*Cfrac[s, t] }
+  nll <- nll - sum(dn(logCobs, log(Ccell + 1e-10), Csd, TRUE))
+  #--- process equation (species correlated)
+  mu <- RTMB::AD(matrix(0, S, N))
+  for(s in seq_len(S)){
+    ms <- m[s]
+    mu[s, 1] <- lbk[s]
+    prod <- r[s]/(ms - 1)*P[s, -N]*(1 - P[s, -N]^(ms - 1))
+    mu[s, -1] <- log(smax(P[s, -N]*surv[s, -N] + prod, 0.001, 1e-7))
+  }
+  nll <- nll - sum(dn(logP[, 1], mu[, 1], sdb, TRUE))
+  dev <- logP[, -1, drop = FALSE] - mu[, -1, drop = FALSE]
+  if(pe.corr == "none" || S == 1){
+    for(s in seq_len(S)) nll <- nll - sum(dn(dev[s, ], 0, sdb[s], TRUE))
+  } else {
+    cr <- .ms_corr(tcor, S, pe.corr)
+    for(t in seq_len(N - 1)) nll <- nll - .ms_dmvn(dev[, t], sdb, cr$L)
+  }
+  # soft bounds on P (JABBA)
+  pen <- smin(logP - log(P.bound[1]), 0, 1e-4) + smax(logP - log(P.bound[2]), 0, 1e-4)
+  nll <- nll + 500*sum(pen^2)
+  #--- indices
+  if(nI > 0){
+    logIobs <- RTMB::OBS(logIobs)
+    q <- exp(logq); sdi <- exp(logsdi)
+    if(sdi.pr[3] == 1) nll <- nll - sum(dn(logsdi, log(sdi.pr[1]), sdi.pr[2], TRUE))
+    else nll <- nll - sum(0.001*(-2*logsdi) - 0.001*exp(-2*logsdi))         # JABBA gamma(0.001, 0.001) on 1/sdi^2
+    Ihat <- RTMB::AD(numeric(length(logIobs)))
+    for(o in seq_along(logIobs)){ i <- I_i[o]; s <- I_s[i]; Ihat[o] <- logq[i] + logK[s] + logP[s, I_t[o]] }
+    nll <- nll - sum(dn(logIobs, Ihat, sqrt(I_se2 + sdi[I_i]^2), TRUE))
+    RTMB::REPORT(Ihat)
+  }
+  #--- derived
+  BmsyK <- m^(-1/(m - 1)); Hmsy <- r/(m - 1)*(1 - 1/m); MSY <- BmsyK*K*Hmsy
+  BBmsy <- P/BmsyK; h <- 1 - surv; HHmsy <- h/Hmsy
+  Cs <- K*P*h
+  RTMB::REPORT(P); RTMB::REPORT(Hc); RTMB::REPORT(Z); RTMB::REPORT(Ccell); RTMB::REPORT(dev)
+  RTMB::ADREPORT(BBmsy); RTMB::ADREPORT(HHmsy); RTMB::ADREPORT(MSY); RTMB::ADREPORT(K); RTMB::ADREPORT(r)
+  RTMB::ADREPORT(Cs)
+  if(pe.corr != "none" && S > 1){ Rm <- .ms_corr(tcor, S, pe.corr)$R; RTMB::REPORT(Rm) }
+  nll
+}
+
+#--------------------------------------------------------------------------------------------------
+#' Fit multi-species JABBA3
+#'
+#' @param data [jb3ms_data()].
+#' @param priors [jb3ms_priors()].
+#' @param model [jb3ms_model()].
+#' @param sdreport compute standard errors (delta method).
+#' @return a `jb3ms` fit.
+#' @export
+jabba3_ms <- function(data, priors = jb3ms_priors(data), model = jb3ms_model(), sdreport = TRUE,
+                      control = list(eval.max = 2000, iter.max = 2000), silent = TRUE){
+  st <- .ms_setup(data, priors, model)
+  dat <- st$dat
+  f <- function(p) jb3ms_nll(p, dat)
+  obj <- RTMB::MakeADFun(f, st$par, map = st$map, random = st$random, silent = silent)
+  opt <- stats::nlminb(obj$par, obj$fn, obj$gr, control = control)
+  # Newton steps for a tighter optimum (as jabba3)
+  for(k in 1:3){ g <- obj$gr(opt$par); h <- try(stats::optimHess(opt$par, obj$fn, obj$gr), silent = TRUE)
+    if(inherits(h, "try-error")) break
+    st2 <- try(solve(h, g), silent = TRUE); if(inherits(st2, "try-error")) break
+    p2 <- opt$par - st2; f2 <- obj$fn(p2); if(is.finite(f2) && f2 <= opt$objective){ opt$par <- p2; opt$objective <- f2 } else break }
+  grad <- max(abs(obj$gr(opt$par)))
+  rep <- obj$report(obj$env$last.par.best)
+  sdr <- if(sdreport) try(RTMB::sdreport(obj), silent = TRUE) else NULL
+  conv <- opt$convergence == 0 && grad < 1e-2 && (!sdreport || (!inherits(sdr, "try-error") && isTRUE(sdr$pdHess)))
+  structure(list(data = data, priors = priors, model = model, setup = st, obj = obj, opt = opt, report = rep, sdrep = sdr,
+                 converged = conv, maxgrad = grad), class = "jb3ms")
+}
+
+#' @export
+print.jb3ms <- function(x, ...){
+  cat("Multi-species JABBA3:", x$data$S, "species,", x$data$Fl, "fleets,", min(x$data$years), "-", max(x$data$years), "\n")
+  cat("  coupling: q x effort", if(x$model$eta == "rw") "+ common fleet trend (RW)", if(x$model$nu) "+ species deviations",
+      "; process-error correlation:", x$model$pe.corr, "\n")
+  cat("  converged:", x$converged, " max|grad|:", signif(x$maxgrad, 3), " nll:", round(x$opt$objective, 2), "\n")
+  print(round(jb3ms_status(x), 3))
+  invisible(x)
+}
+
+#' Time series of a multi-species fit
+#'
+#' @return long data frame with `species`, `year`, `qname` (B/Bmsy, H/Hmsy, catch), `est`, `lo`, `hi`.
+#' @export
+jb3ms_ts <- function(fit){
+  d <- fit$data; S <- d$S; N <- d$N
+  sm <- if(!is.null(fit$sdrep) && !inherits(fit$sdrep, "try-error")) summary(fit$sdrep, "report") else NULL
+  get <- function(nm, scale = 1){
+    if(!is.null(sm) && nm %in% rownames(sm)){ x <- sm[rownames(sm) == nm, , drop = FALSE]
+      est <- x[, 1]; se <- x[, 2]; lo <- exp(log(est) - 1.96*se/est); hi <- exp(log(est) + 1.96*se/est) }
+    else { est <- c(switch(nm, BBmsy = fit$report$P/(fit$priors$m^(-1/(fit$priors$m - 1))), NA)); lo <- hi <- NA }
+    data.frame(species = rep(d$species, N), year = rep(d$years, each = S), qname = nm, est = est*scale, lo = lo*scale, hi = hi*scale)
+  }
+  out <- rbind(get("BBmsy"), get("HHmsy"), get("Cs", fit$setup$muC))
+  out$qname <- c(BBmsy = "B/Bmsy", HHmsy = "H/Hmsy", Cs = "Catch")[out$qname]
+  out
+}
+
+#' Terminal status and reference points of a multi-species fit
+#' @export
+jb3ms_status <- function(fit){
+  ts <- jb3ms_ts(fit); y <- max(fit$data$years)
+  b <- ts[ts$year == y & ts$qname == "B/Bmsy", ]; h <- ts[ts$year == y & ts$qname == "H/Hmsy", ]
+  rp <- fit$report; muC <- fit$setup$muC
+  K <- exp(fit$obj$env$last.par.best[names(fit$obj$env$last.par.best) == "logK"])*muC
+  r <- exp(fit$obj$env$last.par.best[names(fit$obj$env$last.par.best) == "logr"])
+  m <- fit$priors$m; MSY <- m^(-1/(m - 1))*K*r/(m - 1)*(1 - 1/m)
+  data.frame(BBmsy = b$est, HHmsy = h$est, K = K, r = r, MSY = MSY, row.names = fit$data$species)
+}
+
+#' Estimated harvest components: q by species and fleet, common fleet trends, species deviations
+#' @export
+jb3ms_harvest <- function(fit){
+  p <- fit$obj$env$parList(par = fit$obj$env$last.par.best)
+  d <- fit$data
+  q <- exp(p$lqE); q[!d$fs] <- NA; dimnames(q) <- list(d$species, d$fleets)
+  eta <- p$eta; dimnames(eta) <- list(d$fleets, d$years)
+  list(qE = q, eta = eta, sd.eta = stats::setNames(exp(p$logsd_eta), d$fleets), sd.nu = stats::setNames(exp(p$logsd_nu), d$fleets),
+       Hc = fit$report$Hc, cells = which(d$fs, arr.ind = TRUE), corr = fit$report$Rm)
+}
+
+#' Plot multi-species trajectories
+#' @param truth optional data frame with `species`, `year`, `qname`, `value` to overlay.
+#' @export
+jbplot_ms <- function(fit, quantities = c("B/Bmsy", "H/Hmsy"), truth = NULL){
+  ts <- jb3ms_ts(fit); ts <- ts[ts$qname %in% quantities, ]
+  p <- ggplot2::ggplot(ts, ggplot2::aes(.data$year, .data$est)) +
+    ggplot2::geom_ribbon(ggplot2::aes(ymin = .data$lo, ymax = .data$hi), fill = "grey80") +
+    ggplot2::geom_line(linewidth = 0.7) + ggplot2::geom_hline(yintercept = 1, linetype = 2) +
+    ggplot2::facet_grid(qname ~ species, scales = "free_y") + ggplot2::labs(x = "Year", y = NULL) + ggplot2::theme_bw()
+  if(!is.null(truth)) p <- p + ggplot2::geom_line(data = truth[truth$qname %in% quantities, ],
+                                                  ggplot2::aes(.data$year, .data$value), colour = "red", linetype = 2)
+  p
+}

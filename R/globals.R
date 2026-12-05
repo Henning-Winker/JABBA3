@@ -12,3 +12,6 @@ utils::globalVariables(c("y","oi","ot","se2","fe2","nA","census","vw","drift","s
 # auxiliary data, prior-only and non-centred variables exposed by RTMB::getAll() in jb3_nll
 utils::globalVariables(c("zP","logqA","logsdA","creep","aobs_t","aobs_i","atype","at0","ASE2","logAobs","est.qA","est.sdA",
   "est.creep","creep.pr","prior.only","nc"))
+# multi-species objective (jb3ms_nll)
+utils::globalVariables(c("S","Fl","lE","nC","logCobs","Csd","C_t","cell_k","cell_s","cell_f","cell_j","I_t","I_i","I_se2","I_s",
+  "fs_s","fs_f","nfs","nu.pr","eta.pr","pe.corr","est.eta","est.nu","lqE","logsd_eta","logsd_nu","tcor","eta","nu"))

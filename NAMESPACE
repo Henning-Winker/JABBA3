@@ -142,3 +142,14 @@ importFrom(stats,
   quantile,
   update
 )
+export(jabba3_ms)
+export(jb3ms_data)
+export(jb3ms_harvest)
+export(jb3ms_model)
+export(jb3ms_nll)
+export(jb3ms_priors)
+export(jb3ms_sim)
+export(jb3ms_status)
+export(jb3ms_ts)
+export(jbplot_ms)
+S3method(print,jb3ms)
