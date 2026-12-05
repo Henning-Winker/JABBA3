@@ -2,8 +2,10 @@
 #
 # S species states (Pella-Tomlinson, annual) linked through the fishery:
 #
-#   harvest      log H[s,f,t] = lqE[s,f] + log E[f,t] + eta[f,t] + nu[s,f,t]
-#                eta[f,t] ~ RW(sd_eta[f])   common trend of fleet f (effort creep; the F trend when E is unknown)
+#   harvest      log H[s,f,t] = lqE[s,f] + eta[f,t] + nu[s,f,t]
+#                eta[f,t] ~ RW(sd_eta[f])   latent log effective effort of fleet f (common to its species;
+#                                           the relative F trend of the fleet when effort is not observed)
+#   effort       where available (any gears and years): log E_obs[f,t] ~ N(a_f + eta[f,t] - creep_f (t - 1), sd_E)
 #                nu[s,f,t] ~ N(0, sd_nu[f]) species deviations about that trend
 #                (the "Robin Hood" penalty of Punt et al. 2011, eq. 3, as random effects)
 #   catch        Z[s,t] = sum_f H[s,f,t];  C[s,f,t] = K_s P[s,t] (H[s,f,t]/Z[s,t]) (1 - exp(-Z[s,t]))
@@ -51,11 +53,16 @@ jb3ms_data <- function(catch, effort = NULL, indices = NULL, groups = list(), sp
   } else fs <- fleets.species[species, fleets, drop = FALSE]
   # log effort (relative to its mean), interpolated
   lE <- matrix(0, Fl, N, dimnames = list(fleets, years)); hasE <- stats::setNames(rep(FALSE, Fl), fleets)
-  if(!is.null(effort)) for(f in intersect(fleets, unique(effort$fleet))){
-    d <- effort[effort$fleet == f & effort$effort > 0 & effort$year %in% years, ]
-    if(nrow(d) < 2) next
-    le <- stats::approx(d$year, log(d$effort), xout = years, rule = 2)$y
-    lE[f, ] <- le - mean(le); hasE[f] <- TRUE
+  Eobs <- data.frame(f = integer(0), t = integer(0), logE = numeric(0), se = numeric(0))
+  if(!is.null(effort)){
+    effort <- as.data.frame(effort); if(is.null(effort$se)) effort$se <- NA
+    for(f in intersect(fleets, unique(effort$fleet))){
+      d <- effort[effort$fleet == f & !is.na(effort$effort) & effort$effort > 0 & effort$year %in% years, ]
+      if(nrow(d) < 2) next
+      le <- stats::approx(d$year, log(d$effort), xout = years, rule = 2)$y   # interpolated covariate (eta = "none" only)
+      lE[f, ] <- le - mean(le); hasE[f] <- TRUE
+      Eobs <- rbind(Eobs, data.frame(f = match(f, fleets), t = match(d$year, years), logE = log(d$effort), se = d$se))
+    }
   }
   # catch observations: one row per observation, cells (s, f) summed
   catch <- catch[catch$year %in% years & !is.na(catch$catch) & catch$catch > 0, ]
@@ -71,7 +78,7 @@ jb3ms_data <- function(catch, effort = NULL, indices = NULL, groups = list(), sp
     if(is.null(indices$se)) indices$se <- NA
   }
   structure(list(species = species, fleets = fleets, years = years, S = S, Fl = Fl, N = N, fs = fs,
-                 lE = lE, hasE = hasE, catch = catch, cells = cells, indices = indices, groups = groups),
+                 lE = lE, hasE = hasE, Eobs = Eobs, catch = catch, cells = cells, indices = indices, groups = groups),
             class = "jb3ms_data")
 }
 
@@ -83,10 +90,11 @@ jb3ms_data <- function(catch, effort = NULL, indices = NULL, groups = list(), sp
 #' group catch shared equally where only mixed catch is known).
 #' @export
 jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0.9, 0.25, 1),
-                         sdb = c(0.1, 0.5, 1), sd.nu = c(0.2, 0.5, 1), sd.eta = c(0.1, 0.5, 1),
+                         sdb = c(0.1, 0.5, 1), sd.nu = c(0.2, 0.5, 1), sd.eta = c(0.2, 0.5, 1),
                          sdi = c(0.1, 1, 0), m = 2){
   sp <- data$species
-  bysp <- function(x){ x <- if(is.matrix(x)) x[sp, , drop = FALSE] else matrix(x, length(sp), 3, byrow = TRUE)
+  bysp <- function(x){ x <- if(is.matrix(x)){ if(is.null(rownames(x))) x[rep(seq_len(nrow(x)), length.out = length(sp)), , drop = FALSE] else x[sp, , drop = FALSE] }
+    else matrix(x, length(sp), 3, byrow = TRUE)
     rownames(x) <- sp; x }
   K <- bysp(K)
   if(anyNA(K[, 1])){ mc <- .ms_maxcatch(data); K[is.na(K[, 1]), 1] <- 8*mc[is.na(K[, 1])] }
@@ -114,11 +122,18 @@ jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0
 #' @param nu species deviations about the fleet trend (TRUE) or none (F proportional to q x effort x trend).
 #' @param sdc log-scale SD of the catch observations (where `se` is not given).
 #' @param se.index log-scale SE of index values where `se` is missing.
+#' @param effort use the effort observations (FALSE: the fleet trends are informed by catch and indices only).
+#' @param effort.sd log-scale SD of the effort observations where `se` is missing, or "estimate".
+#' @param effort.creep annual effort creep (increase in fishing power per unit nominal effort), a number
+#'   (default 0, recycled over fleets) or "estimate".
 #' @export
 jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "none"), nu = TRUE,
-                        sdc = 0.1, se.index = 0.2, sdi.est = TRUE, P.bound = c(0.02, 1.3)){
+                        sdc = 0.1, se.index = 0.2, sdi.est = TRUE, P.bound = c(0.02, 1.3),
+                        effort = TRUE, effort.sd = 0.1, effort.creep = 0){
+  if(!(identical(effort.sd, "estimate") || is.numeric(effort.sd))) stop("effort.sd: a number or \"estimate\"", call. = FALSE)
+  if(!(identical(effort.creep, "estimate") || is.numeric(effort.creep))) stop("effort.creep: a number or \"estimate\"", call. = FALSE)
   list(pe.corr = match.arg(pe.corr), eta = match.arg(eta), nu = isTRUE(nu), sdc = sdc, se.index = se.index,
-       sdi.est = isTRUE(sdi.est), P.bound = P.bound)
+       sdi.est = isTRUE(sdi.est), P.bound = P.bound, effort = isTRUE(effort), effort.sd = effort.sd, effort.creep = effort.creep)
 }
 
 #--------------------------------------------------------------------------------------------------
@@ -141,7 +156,11 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
   # fished cells
   fsi <- which(data$fs, arr.ind = TRUE)
   jmat <- matrix(0L, S, Fl); jmat[fsi] <- seq_len(nrow(fsi))
-  dat <- list(S = S, Fl = Fl, N = N, lE = data$lE,
+  Eo <- if(model$effort && model$eta == "rw") data$Eobs else data$Eobs[0, ]
+  esd.fix <- if(is.numeric(model$effort.sd)) model$effort.sd else 0.1
+  dat <- list(S = S, Fl = Fl, N = N, lE = if(model$effort) data$lE else 0*data$lE,
+              nE = nrow(Eo), E_f = Eo$f, E_t = Eo$t, logEobs = Eo$logE, E_se = ifelse(is.na(Eo$se), esd.fix, Eo$se),
+              est.sdE = identical(model$effort.sd, "estimate"),
               nC = nrow(ct), logCobs = log(ct$catch/muC), Csd = csd, C_t = match(ct$year, data$years),
               cell_k = ck, cell_s = cs, cell_f = cf, cell_j = jmat[cbind(cs, cf)],
               nI = nI, logIobs = log(ix$index), I_t = match(ix$year, data$years), I_i = match(ix$name, inames),
@@ -157,8 +176,10 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
               logsdb = log(dat$sdb.pr[, 1]),
               lqE = init$lqE, logsd_eta = rep(log(dat$eta.pr[1]), Fl), logsd_nu = rep(log(dat$nu.pr[1]), Fl),
               logq = init$logq, logsdi = rep(log(0.1), max(nI, 1)),
+              logaE = init$logaE, creepE = rep(if(is.numeric(model$effort.creep)) model$effort.creep else 0, length.out = Fl),
+              logsdE = log(esd.fix),
               tcor = if(model$pe.corr == "full") rep(0, S*(S - 1)/2) else 0,
-              logP = init$logP, eta = matrix(0, Fl, N), nu = array(0, c(S, Fl, N)))
+              logP = init$logP, eta = init$eta, nu = array(0, c(S, Fl, N)))
   map <- list()
   lq <- matrix(NA, S, Fl); lq[fsi] <- seq_len(nrow(fsi)); map$lqE <- factor(lq)
   par$lqE[is.na(lq)] <- 0
@@ -169,6 +190,10 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
     ex <- matrix(NA, Fl, N); ex[usedf, ] <- seq_len(length(usedf)*N); map$eta <- factor(ex)
     sx <- rep(NA, Fl); sx[usedf] <- seq_along(usedf); map$logsd_eta <- factor(sx) }
   if(model$nu){ sx <- rep(NA, Fl); sx[usedf] <- seq_along(usedf); map$logsd_nu <- factor(sx) }
+  ef <- sort(unique(dat$E_f)); ax <- rep(NA, Fl); ax[ef] <- seq_along(ef)
+  map$logaE <- factor(ax)
+  map$creepE <- if(identical(model$effort.creep, "estimate")) factor(ax) else factor(rep(NA, Fl))
+  if(!dat$est.sdE || !length(ef)) map$logsdE <- factor(NA)
   if(nI == 0){ map$logq <- factor(NA); map$logsdi <- factor(NA) }
   else if(!model$sdi.est) map$logsdi <- factor(rep(NA, nI))
   if(model$pe.corr == "none" || S == 1) map$tcor <- factor(rep(NA, length(par$tcor)))
@@ -190,6 +215,11 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
   }
   Cs <- apply(Csf, c(1, 3), sum)
   logP <- matrix(0, S, N); lqE <- matrix(0, S, Fl)
+  eta0 <- matrix(0, Fl, N); logaE <- rep(0, Fl)
+  for(f in unique(dat$E_f)){ w <- dat$E_f == f
+    le <- stats::approx(dat$E_t[w], dat$logEobs[w], xout = seq_len(N), rule = 2)$y
+    eta0[f, ] <- le - le[1]; logaE[f] <- le[1] }
+  base <- if(dat$est.eta) eta0 else dat$lE
   for(s in seq_len(S)){
     K <- dat$K.pr[s, 1]; r <- dat$r.pr[s, 1]; m <- dat$m[s]
     for(it in 1:15){
@@ -200,12 +230,12 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
     logP[s, ] <- log(P)
     for(f in seq_len(Fl)){
       c <- Csf[s, f, ]; ok <- c > 0
-      if(any(ok)) lqE[s, f] <- mean(log(pmin(c[ok]/(K*P[ok]), 0.9)) - dat$lE[f, ok])
+      if(any(ok)) lqE[s, f] <- mean(log(pmin(c[ok]/(K*P[ok]), 0.9)) - base[f, ok])
     }
   }
   logq <- if(dat$nI) vapply(seq_len(dat$nI), function(i){ w <- dat$I_i == i; s <- dat$I_s[i]
     mean(dat$logIobs[w] - logP[s, dat$I_t[w]] - log(dat$K.pr[s, 1])) }, 0) else 0
-  list(logP = logP, lqE = lqE, logq = logq)
+  list(logP = logP, lqE = lqE, logq = logq, logaE = logaE, eta = eta0)
 }
 
 # correlation matrix (R) and its lower Cholesky factor (Lr), element by element (AD-safe)
@@ -255,7 +285,7 @@ jb3ms_nll <- function(par, dat){
   Hc <- RTMB::AD(matrix(0, nfs, N))
   Z <- RTMB::AD(matrix(0, S, N))
   for(j in seq_len(nfs)){ s <- fs_s[j]; f <- fs_f[j]
-    Hc[j, ] <- exp(lqE[s, f] + lE[f, ] + eta[f, ] + nu[s, f, ])
+    Hc[j, ] <- exp(lqE[s, f] + (if(est.eta) eta[f, ] else lE[f, ]) + nu[s, f, ])
     Z[s, ] <- Z[s, ] + Hc[j, ] }
   Z <- smin(Z, 5, 1e-4)
   surv <- exp(-Z)
@@ -263,6 +293,14 @@ jb3ms_nll <- function(par, dat){
   if(est.eta){ sde <- exp(logsd_eta)
     for(f in unique(fs_f)){ nll <- nll - dn(eta[f, 1], 0, sde[f], TRUE) - sum(dn(eta[f, -1], eta[f, -N], sde[f], TRUE)) }
     if(eta.pr[3] == 1) nll <- nll - sum(dn(logsd_eta[unique(fs_f)], log(eta.pr[1]), eta.pr[2], TRUE)) }
+  if(nE > 0){                                                # effort observations of the latent effective effort
+    logEobs <- RTMB::OBS(logEobs)
+    sdE <- if(est.sdE) sqrt(exp(2*logsdE) + E_se^2) else E_se
+    Emu <- RTMB::AD(numeric(nE))
+    for(o in seq_len(nE)) Emu[o] <- logaE[E_f[o]] + eta[E_f[o], E_t[o]] - creepE[E_f[o]]*(E_t[o] - 1)
+    nll <- nll - sum(dn(logEobs, Emu, sdE, TRUE))
+    if(est.sdE) nll <- nll - dn(logsdE, log(0.1), 1, TRUE)
+  }
   if(est.nu){ sdn <- exp(logsd_nu)
     for(j in seq_len(nfs)) nll <- nll - sum(dn(nu[fs_s[j], fs_f[j], ], 0, sdn[fs_f[j]], TRUE))
     if(nu.pr[3] == 1) nll <- nll - sum(dn(logsd_nu[unique(fs_f)], log(nu.pr[1]), nu.pr[2], TRUE)) }

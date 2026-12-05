@@ -15,3 +15,4 @@ utils::globalVariables(c("zP","logqA","logsdA","creep","aobs_t","aobs_i","atype"
 # multi-species objective (jb3ms_nll)
 utils::globalVariables(c("S","Fl","lE","nC","logCobs","Csd","C_t","cell_k","cell_s","cell_f","cell_j","I_t","I_i","I_se2","I_s",
   "fs_s","fs_f","nfs","nu.pr","eta.pr","pe.corr","est.eta","est.nu","lqE","logsd_eta","logsd_nu","tcor","eta","nu"))
+utils::globalVariables(c("nE","E_f","E_t","logEobs","E_se","est.sdE","logaE","creepE","logsdE"))
