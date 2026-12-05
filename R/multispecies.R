@@ -133,18 +133,24 @@ jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0
 #' @param q.prior priors on index catchability in absolute units (index = q x biomass, e.g. swept-area
 #'   surveys): `NULL` (q free), a vector `c(median, logsd)` for all indices, or a matrix with one row per
 #'   index (row names = index names; unnamed rows in index order). `logsd = 0` fixes q at the median.
+#' @param nu.form species deviations about the fleet trend: "iid" (independent each year) or "rw"
+#'   (random walk: a smoothly drifting catchability ratio, e.g. a fleet moving to deeper water).
+#' @param nu.mu prior mean of the species deviations (expert input on catchability change): `NULL` (0),
+#'   a named list of numeric vectors by species (one value per year, applied to all fleets of that
+#'   species), or an array species x fleets x years. Deviations are centred on it.
 #' @param q.ratio priors on catchability ratios between indices (vessel or gear changes, e.g. from
 #'   calibration experiments or a state-space index comparison): a data frame with `num`, `den`
 #'   (index names), `median` (q_num/q_den) and `logsd`.
 #' @export
 jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "none"), nu = TRUE,
                         sdc = 0.1, se.index = 0.2, sdi.est = TRUE, P.bound = c(0.02, 1.3),
-                        effort = TRUE, effort.sd = 0.1, effort.creep = 0, lag = 0, rho = 0, q.prior = NULL, q.ratio = NULL){
+                        effort = TRUE, effort.sd = 0.1, effort.creep = 0, lag = 0, rho = 0, q.prior = NULL, q.ratio = NULL,
+                        nu.form = c("iid", "rw"), nu.mu = NULL){
   if(!(identical(effort.sd, "estimate") || is.numeric(effort.sd))) stop("effort.sd: a number or \"estimate\"", call. = FALSE)
   if(!(identical(effort.creep, "estimate") || is.numeric(effort.creep))) stop("effort.creep: a number or \"estimate\"", call. = FALSE)
   list(pe.corr = match.arg(pe.corr), eta = match.arg(eta), nu = isTRUE(nu), sdc = sdc, se.index = se.index,
        sdi.est = isTRUE(sdi.est), P.bound = P.bound, effort = isTRUE(effort), effort.sd = effort.sd, effort.creep = effort.creep,
-       lag = lag, rho = rho, q.prior = q.prior, q.ratio = q.ratio)
+       lag = lag, rho = rho, q.prior = q.prior, q.ratio = q.ratio, nu.form = match.arg(nu.form), nu.mu = nu.mu)
 }
 
 #--------------------------------------------------------------------------------------------------
@@ -178,6 +184,11 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
     use <- !is.na(qp[, 1])
     qpr[use, ] <- cbind(log(qp[use, 1]*muC), qp[use, 2], 1)
   }
+  numu <- array(0, c(S, Fl, N))
+  if(!is.null(model$nu.mu)){ m0 <- model$nu.mu
+    if(is.list(m0)) for(sp in names(m0)){ k <- match(sp, data$species); if(is.na(k)) stop("nu.mu: unknown species ", sp, call. = FALSE)
+      v <- rep(m0[[sp]], length.out = N); for(f in seq_len(Fl)) numu[k, f, ] <- v }
+    else numu[] <- m0 }
   qr <- matrix(0, 1, 4); nqr <- 0L
   if(nI && !is.null(model$q.ratio)){ r0 <- as.data.frame(model$q.ratio)
     a <- match(r0$num, inames); b <- match(r0$den, inames)
@@ -194,7 +205,7 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
               nC = nrow(ct), logCobs = log(ct$catch/muC), Csd = csd, C_t = match(ct$year, data$years),
               cell_k = ck, cell_s = cs, cell_f = cf, cell_j = jmat[cbind(cs, cf)],
               nI = nI, logIobs = log(ix$index), I_t = match(ix$year, data$years), I_i = match(ix$name, inames),
-              I_se2 = ise^2, I_s = isp, Imem = Imem, q.pr = qpr, nqr = nqr, qr = qr,
+              I_se2 = ise^2, I_s = isp, Imem = Imem, q.pr = qpr, nqr = nqr, qr = qr, numu = numu, nu.rw = identical(model$nu.form, "rw"),
               fs_s = fsi[, 1], fs_f = fsi[, 2], nfs = nrow(fsi),
               r.pr = priors$r, K.pr = cbind(priors$K[, 1]/muC, priors$K[, 2:3, drop = FALSE]), bk.pr = priors$bkinit,
               sdb.pr = priors$sdb, nu.pr = priors$sd.nu, eta.pr = priors$sd.eta, sdi.pr = priors$sdi,
@@ -210,7 +221,7 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
               logaE = init$logaE, creepE = rep(if(is.numeric(model$effort.creep)) model$effort.creep else 0, length.out = Fl),
               logsdE = log(esd.fix),
               tcor = if(model$pe.corr == "full") rep(0, S*(S - 1)/2) else 0,
-              logP = init$logP, eta = init$eta, nu = array(0, c(S, Fl, N)))
+              logP = init$logP, eta = init$eta, nu = numu)
   map <- list()
   lq <- matrix(NA, S, Fl); lq[fsi] <- seq_len(nrow(fsi)); map$lqE <- factor(lq)
   par$lqE[is.na(lq)] <- 0
@@ -337,7 +348,9 @@ jb3ms_nll <- function(par, dat){
     if(est.sdE) nll <- nll - dn(logsdE, log(0.1), 1, TRUE)
   }
   if(est.nu){ sdn <- exp(logsd_nu)
-    for(j in seq_len(nfs)) nll <- nll - sum(dn(nu[fs_s[j], fs_f[j], ], 0, sdn[fs_f[j]], TRUE))
+    for(j in seq_len(nfs)){ dv <- nu[fs_s[j], fs_f[j], ] - numu[fs_s[j], fs_f[j], ]
+      if(nu.rw) nll <- nll - dn(dv[1], 0, sdn[fs_f[j]], TRUE) - sum(dn(dv[-1], dv[-N], sdn[fs_f[j]], TRUE))
+      else nll <- nll - sum(dn(dv, 0, sdn[fs_f[j]], TRUE)) }
     if(nu.pr[3] == 1) nll <- nll - sum(dn(logsd_nu[unique(fs_f)], log(nu.pr[1]), nu.pr[2], TRUE)) }
   #--- predicted catch by cell and the catch likelihood
   Cfrac <- (1 - surv)/Z                                   # catch per unit H and biomass
