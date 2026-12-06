@@ -124,6 +124,8 @@ jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0
 #' @param nu species deviations about the fleet trend (TRUE) or none (F proportional to q x effort x trend).
 #' @param sdc log-scale SD of the catch observations (where `se` is not given).
 #' @param se.index log-scale SE of index values where `se` is missing.
+#' @param sdi.fix fix the extra index SD instead of estimating it: `NULL` (estimate, see `sdi.est`), one value for
+#'   all indices, or a named vector by index name (others estimated). 0 = use the given `se` alone.
 #' @param lag production lag in years (recycled over species; JABBA3 protocol: first age with maturity >= 0.5).
 #' @param rho AR(1) persistence of the process deviations (recycled over species; e.g. [jb3_rho_gt()]).
 #' @param effort use the effort observations (FALSE: the fleet trends are informed by catch and indices only).
@@ -143,13 +145,13 @@ jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0
 #'   (index names), `median` (q_num/q_den) and `logsd`.
 #' @export
 jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "none"), nu = TRUE,
-                        sdc = 0.1, se.index = 0.2, sdi.est = TRUE, P.bound = c(0.02, 1.3),
+                        sdc = 0.1, se.index = 0.2, sdi.est = TRUE, sdi.fix = NULL, P.bound = c(0.02, 1.3),
                         effort = TRUE, effort.sd = 0.1, effort.creep = 0, lag = 0, rho = 0, q.prior = NULL, q.ratio = NULL,
                         nu.form = c("iid", "rw"), nu.mu = NULL){
   if(!(identical(effort.sd, "estimate") || is.numeric(effort.sd))) stop("effort.sd: a number or \"estimate\"", call. = FALSE)
   if(!(identical(effort.creep, "estimate") || is.numeric(effort.creep))) stop("effort.creep: a number or \"estimate\"", call. = FALSE)
   list(pe.corr = match.arg(pe.corr), eta = match.arg(eta), nu = isTRUE(nu), sdc = sdc, se.index = se.index,
-       sdi.est = isTRUE(sdi.est), P.bound = P.bound, effort = isTRUE(effort), effort.sd = effort.sd, effort.creep = effort.creep,
+       sdi.est = isTRUE(sdi.est), sdi.fix = sdi.fix, P.bound = P.bound, effort = isTRUE(effort), effort.sd = effort.sd, effort.creep = effort.creep,
        lag = lag, rho = rho, q.prior = q.prior, q.ratio = q.ratio, nu.form = match.arg(nu.form), nu.mu = nu.mu)
 }
 
@@ -241,6 +243,11 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
     dat$q.pr[qfix, 3] <- 0 }
   if(nI == 0){ map$logq <- factor(NA); map$logsdi <- factor(NA) }
   else if(!model$sdi.est) map$logsdi <- factor(rep(NA, nI))
+  if(nI > 0 && !is.null(model$sdi.fix)){ sf <- model$sdi.fix
+    fx <- if(is.null(names(sf))) rep(sf, length.out = nI) else sf[match(inames, names(sf))]
+    sx <- if(model$sdi.est) seq_len(nI) else rep(NA, nI)
+    sx[!is.na(fx)] <- NA; par$logsdi[!is.na(fx)] <- log(pmax(fx[!is.na(fx)], 1e-4))
+    map$logsdi <- factor(sx) }
   if(model$pe.corr == "none" || S == 1) map$tcor <- factor(rep(NA, length(par$tcor)))
   for(nm in c("logr", "logK", "lbk", "logsdb")){                     # parameters fixed at the prior median (on = 0)
     pr <- switch(nm, logr = dat$r.pr, logK = dat$K.pr, lbk = dat$bk.pr, logsdb = dat$sdb.pr)
