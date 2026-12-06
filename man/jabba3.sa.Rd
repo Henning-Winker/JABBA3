@@ -16,7 +16,9 @@ jabba3.sa(
   nyrs = NULL,
   catch.se = NULL,
   ndraws = 0,
-  nstart = 2,
+  nstart = 1,
+  inits = c("best", "prior", "spict"),
+  sdb.fixed = FALSE,
   drop.nonconv = TRUE,
   keep.fits = TRUE,
   verbose = FALSE,
@@ -50,6 +52,15 @@ together with the data of the iteration (e.g. \code{list(r = c(0.3, 0.4), K = "h
 (\code{jb3_draws()}, needs the joint precision, slower) for a precautionary rule across draws}
 
 \item{nstart}{number of optimiser starts per fit}
+
+\item{inits}{starting values when \code{model$inits} is \code{NULL}: \code{"best"} (default, \code{jabba3()}'s
+multi-start with a K profile, about 1 s per fit) or \code{"prior"} (one start from the prior medians, about 0.1 s,
+but can settle in the wrong K mode: blackspot seabream B/Bmsy 0.69 instead of 0.12, objective +5) or
+\code{"spict"}. Fits that do not converge are refitted with \code{"best"}.}
+
+\item{sdb.fixed}{if \code{TRUE}, the process error SD is fixed at the median of its prior (the life-history
+\code{"fishlife"} prior of \code{jb3_priors()}, for the model shape) instead of estimated: fewer parameters and
+more stable fits across MSE years; a numeric value fixes it at that value}
 
 \item{drop.nonconv}{if \code{TRUE} (default) fits with convergence tier \code{"fail"} are not used}
 

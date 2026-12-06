@@ -13,10 +13,12 @@ jabba3.hcr(
   btrigger = 0.5,
   bclose = 0,
   fmin = 0.001,
+  tac.quantile = 0.5,
   imp.catch = c("Csq", "TAC"),
   procerr = "none",
   dlow = NULL,
   dupp = NULL,
+  bpa = NULL,
   initial = NULL,
   ...
 )
@@ -38,12 +40,18 @@ jabba3.hcr(
 
 \item{fmin}{minimum F/Fmsy}
 
+\item{tac.quantile}{quantile of the catch draws at F_adv taken as the TAC (default 0.5; needs
+\code{jabba3.sa(ndraws > 0)} to have an effect)}
+
 \item{imp.catch}{catch in the intermediate years between the last data year and the TAC year: \code{"Csq"} (default,
 the last observed catch) or \code{"TAC"} (the previous TAC, from tracking; falls back to \code{"Csq"})}
 
 \item{procerr}{process error in the forecast (\code{"none"}, default, deterministic production; see \code{jb3_fwd()})}
 
-\item{dlow, dupp}{optional limits on the change in TAC relative to the previous TAC (e.g. 0.8, 1.25)}
+\item{dlow, dupp}{optional limits on the change in TAC relative to the previous TAC (e.g. 0.85, 1.15)}
+
+\item{bpa}{B/Bmsy (in the TAC year) below which the TAC limits are not applied (default \code{NULL}: always applied),
+so that the rule can cut the TAC freely when the stock is estimated below Bpa}
 
 \item{initial}{TAC (or catch) before the first management year, needed with \code{dlow}/\code{dupp}; default the
 last observed catch}
@@ -61,5 +69,6 @@ data year through the intermediate years (\code{jb3_fwd()}) and applies the hock
 B/Bmsy at the start of the TAC year: F/Fmsy = \code{ftgt} above \code{btrigger}, decreasing linearly to \code{fmin}
 at \code{bclose}. The TAC is the catch at that F, C = F x B (JABBA3's harvest rate on the start-of-year exploitable
 biomass). With draws (\code{jabba3.sa(ndraws > 0)}), F_adv is the mean of the rule over the draws (precautionary) and
-the TAC the median catch at F_adv. Iterations without a usable fit keep the previous TAC (or the last observed catch).
+the TAC the \code{tac.quantile} quantile of the catch draws at F_adv (default the median; e.g. 0.35 for a
+precautionary buffer). Iterations without a usable fit keep the previous TAC (or the last observed catch).
 }

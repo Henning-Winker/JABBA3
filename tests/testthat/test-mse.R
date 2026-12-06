@@ -45,4 +45,15 @@ test_that("jabba3.sa() and jabba3.hcr() work as mse est/hcr steps", {
   fa <- if(b >= 0.5) 1 else b*(1 - 0.001)/0.5 + 0.001
   cc$value[2] <- fa
   expect_equal(unname(tac[1]), c(jb3_fwd(fr, list(cc), procerr = "none")$iter[[1]]$Catch[, 2]), tolerance = 1e-6)
+
+  # draws: the 35th percentile TAC is below the median TAC; TAC limits bind above Bpa only
+  est2 <- jabba3.sa(stk, idx, args, tracking, model = jb3_model(shape = "fox"), priors = list(r = c(0.2, 0.5)), ndraws = 200)
+  t50 <- jabba3.hcr(est2$stk, est2$ind, args, est2$tracking, ftgt = 0.8)$ctrl$value
+  t35 <- jabba3.hcr(est2$stk, est2$ind, args, est2$tracking, ftgt = 0.8, tac.quantile = 0.35)$ctrl$value
+  expect_true(all(t35 < t50))
+  cl <- tail(bet$catch[, 2], 1)
+  tl <- jabba3.hcr(est2$stk, est2$ind, args, est2$tracking, ftgt = 0.8, dlow = 0.85, dupp = 1.15)$ctrl$value
+  expect_true(all(tl >= 0.85*cl - 1e-6 & tl <= 1.15*cl + 1e-6))
+  tb <- jabba3.hcr(est2$stk, est2$ind, args, est2$tracking, ftgt = 0.8, dlow = 0.85, dupp = 1.15, bpa = 10)$ctrl$value
+  expect_equal(unname(tb), unname(t50))
 })
