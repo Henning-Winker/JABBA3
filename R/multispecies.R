@@ -24,7 +24,8 @@
 #' @param catch data frame with `year`, `fleet`, `species` and `catch` (and optionally `se`, log-scale).
 #'   `species` is a species name or the name of a group in `groups` (catch not sorted by species);
 #'   `fleet` may be `NA` (catch of all fleets of the species).
-#' @param effort data frame with `year`, `fleet`, `effort`; fleets without effort get only the common
+#' @param effort data frame with `year`, `fleet`, `effort`, optionally `series` (several effort series per fleet, e.g.
+#'   nominal effort and catch/standardised CPUE, each with its own scale and creep) and `se`; fleets without effort get only the common
 #'   trend `eta` (the relative F trend shared by the species of the fleet). Missing years are
 #'   interpolated on the log scale.
 #' @param indices data frame with `year`, `species`, `index`, `name` and optionally `se` (log-scale).
@@ -55,15 +56,21 @@ jb3ms_data <- function(catch, effort = NULL, indices = NULL, groups = list(), sp
   } else fs <- fleets.species[species, fleets, drop = FALSE]
   # log effort (relative to its mean), interpolated
   lE <- matrix(0, Fl, N, dimnames = list(fleets, years)); hasE <- stats::setNames(rep(FALSE, Fl), fleets)
-  Eobs <- data.frame(f = integer(0), t = integer(0), logE = numeric(0), se = numeric(0))
+  Eobs <- data.frame(f = integer(0), t = integer(0), logE = numeric(0), se = numeric(0), k = integer(0))
+  Eseries <- character(0); Eseries_f <- integer(0)
   if(!is.null(effort)){
-    effort <- as.data.frame(effort); if(is.null(effort$se)) effort$se <- NA
+    effort <- as.data.frame(effort); if(is.null(effort[["se"]])) effort[["se"]] <- NA   # [[ ]]: no partial match to "series"
+    if(is.null(effort$series)) effort$series <- effort$fleet          # several effort series per fleet: own scale and creep
     for(f in intersect(fleets, unique(effort$fleet))){
-      d <- effort[effort$fleet == f & !is.na(effort$effort) & effort$effort > 0 & effort$year %in% years, ]
-      if(nrow(d) < 2) next
-      le <- stats::approx(d$year, log(d$effort), xout = years, rule = 2)$y   # interpolated covariate (eta = "none" only)
-      lE[f, ] <- le - mean(le); hasE[f] <- TRUE
-      Eobs <- rbind(Eobs, data.frame(f = match(f, fleets), t = match(d$year, years), logE = log(d$effort), se = d$se))
+      first <- TRUE
+      for(sr in unique(effort$series[effort$fleet == f])){
+        d <- effort[effort$fleet == f & effort$series == sr & !is.na(effort$effort) & effort$effort > 0 & effort$year %in% years, ]
+        if(nrow(d) < 2) next
+        if(first){ le <- stats::approx(d$year, log(d$effort), xout = years, rule = 2)$y   # covariate (eta = "none" only)
+          lE[f, ] <- le - mean(le); hasE[f] <- TRUE; first <- FALSE }
+        Eseries <- c(Eseries, sr); Eseries_f <- c(Eseries_f, match(f, fleets))
+        Eobs <- rbind(Eobs, data.frame(f = match(f, fleets), t = match(d$year, years), logE = log(d$effort), se = d[["se"]], k = length(Eseries)))
+      }
     }
   }
   # catch observations: one row per observation, cells (s, f) summed
@@ -80,7 +87,7 @@ jb3ms_data <- function(catch, effort = NULL, indices = NULL, groups = list(), sp
     if(is.null(indices$se)) indices$se <- NA
   }
   structure(list(species = species, fleets = fleets, years = years, S = S, Fl = Fl, N = N, fs = fs,
-                 lE = lE, hasE = hasE, Eobs = Eobs, catch = catch, cells = cells, indices = indices, groups = groups),
+                 lE = lE, hasE = hasE, Eobs = Eobs, Eseries = Eseries, Eseries_f = Eseries_f, catch = catch, cells = cells, indices = indices, groups = groups),
             class = "jb3ms_data")
 }
 
@@ -130,7 +137,9 @@ jb3ms_priors <- function(data, r = c(0.4, 0.5, 1), K = c(NA, 1, 1), bkinit = c(0
 #' @param rho AR(1) persistence of the process deviations (recycled over species; e.g. [jb3_rho_gt()]).
 #' @param effort use the effort observations (FALSE: the fleet trends are informed by catch and indices only).
 #' @param effort.sd log-scale SD of the effort observations where `se` is missing, or "estimate".
-#' @param effort.creep annual effort creep (increase in fishing power per unit nominal effort), a number
+#' @param effort.creep annual effort creep (increase in fishing power per unit nominal effort): a number, "estimate", or a
+#'   vector named by effort series (NA = estimate; with two series of one fleet only their difference is identified, so
+#'   fix the standardised series at 0). Formerly: a number
 #'   (default 0, recycled over fleets) or "estimate".
 #' @param q.prior priors on index catchability in absolute units (index = q x biomass, e.g. swept-area
 #'   surveys): `NULL` (q free), a vector `c(median, logsd)` for all indices, or a matrix with one row per
@@ -149,7 +158,8 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
                         effort = TRUE, effort.sd = 0.1, effort.creep = 0, lag = 0, rho = 0, q.prior = NULL, q.ratio = NULL,
                         nu.form = c("iid", "rw"), nu.mu = NULL){
   if(!(identical(effort.sd, "estimate") || is.numeric(effort.sd))) stop("effort.sd: a number or \"estimate\"", call. = FALSE)
-  if(!(identical(effort.creep, "estimate") || is.numeric(effort.creep))) stop("effort.creep: a number or \"estimate\"", call. = FALSE)
+  if(is.logical(effort.creep) && all(is.na(effort.creep))) effort.creep <- stats::setNames(as.numeric(effort.creep), names(effort.creep))
+  if(!(identical(effort.creep, "estimate") || is.numeric(effort.creep))) stop("effort.creep: a number, \"estimate\" or a named vector", call. = FALSE)
   list(pe.corr = match.arg(pe.corr), eta = match.arg(eta), nu = isTRUE(nu), sdc = sdc, se.index = se.index,
        sdi.est = isTRUE(sdi.est), sdi.fix = sdi.fix, P.bound = P.bound, effort = isTRUE(effort), effort.sd = effort.sd, effort.creep = effort.creep,
        lag = lag, rho = rho, q.prior = q.prior, q.ratio = q.ratio, nu.form = match.arg(nu.form), nu.mu = nu.mu)
@@ -200,9 +210,14 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
   fsi <- which(data$fs, arr.ind = TRUE)
   jmat <- matrix(0L, S, Fl); jmat[fsi] <- seq_len(nrow(fsi))
   Eo <- if(model$effort && model$eta == "rw") data$Eobs else data$Eobs[0, ]
+  nK <- max(length(data$Eseries), 1); ec <- model$effort.creep          # creep: number, "estimate", or named by series (NA = estimate)
+  creep.est <- rep(identical(ec, "estimate"), nK); creep0 <- rep(0, nK)
+  if(is.numeric(ec)){ v <- if(!is.null(names(ec))) ec[match(data$Eseries, names(ec))] else rep(ec, length.out = nK)
+    if(length(v) < nK) v <- rep(0, nK); creep.est <- is.na(v); creep0 <- ifelse(is.na(v), 0, v) }
   esd.fix <- if(is.numeric(model$effort.sd)) model$effort.sd else 0.1
   dat <- list(S = S, Fl = Fl, N = N, lE = if(model$effort) data$lE else 0*data$lE,
-              nE = nrow(Eo), E_f = Eo$f, E_t = Eo$t, logEobs = Eo$logE, E_se = ifelse(is.na(Eo$se), esd.fix, Eo$se),
+              nE = nrow(Eo), E_f = Eo$f, E_t = Eo$t, E_k = Eo$k, nK = max(length(data$Eseries), 1),
+              logEobs = Eo$logE, E_se = ifelse(is.na(Eo$se), esd.fix, Eo$se),
               est.sdE = identical(model$effort.sd, "estimate"),
               nC = nrow(ct), logCobs = log(ct$catch/muC), Csd = csd, C_t = match(ct$year, data$years),
               cell_k = ck, cell_s = cs, cell_f = cf, cell_j = jmat[cbind(cs, cf)],
@@ -220,7 +235,7 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
               logsdb = log(dat$sdb.pr[, 1]),
               lqE = init$lqE, logsd_eta = rep(log(dat$eta.pr[1]), Fl), logsd_nu = rep(log(dat$nu.pr[1]), Fl),
               logq = init$logq, logsdi = rep(log(0.1), max(nI, 1)),
-              logaE = init$logaE, creepE = rep(if(is.numeric(model$effort.creep)) model$effort.creep else 0, length.out = Fl),
+              logaE = init$logaE, creepE = creep0,
               logsdE = log(esd.fix),
               tcor = if(model$pe.corr == "full") rep(0, S*(S - 1)/2) else 0,
               logP = init$logP, eta = init$eta, nu = numu)
@@ -234,9 +249,9 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
     ex <- matrix(NA, Fl, N); ex[usedf, ] <- seq_len(length(usedf)*N); map$eta <- factor(ex)
     sx <- rep(NA, Fl); sx[usedf] <- seq_along(usedf); map$logsd_eta <- factor(sx) }
   if(model$nu){ sx <- rep(NA, Fl); sx[usedf] <- seq_along(usedf); map$logsd_nu <- factor(sx) }
-  ef <- sort(unique(dat$E_f)); ax <- rep(NA, Fl); ax[ef] <- seq_along(ef)
+  ek <- sort(unique(dat$E_k)); ef <- ek; ax <- rep(NA, nK); ax[ek] <- seq_along(ek)
   map$logaE <- factor(ax)
-  map$creepE <- if(identical(model$effort.creep, "estimate")) factor(ax) else factor(rep(NA, Fl))
+  cx <- rep(NA, nK); ce <- intersect(ek, which(creep.est)); cx[ce] <- seq_along(ce); map$creepE <- factor(cx)
   if(!dat$est.sdE || !length(ef)) map$logsdE <- factor(NA)
   qfix <- nI > 0 & dat$q.pr[seq_len(max(nI, 1)), 3] == 1 & dat$q.pr[seq_len(max(nI, 1)), 2] == 0
   if(any(qfix)){ par$logq[qfix] <- dat$q.pr[qfix, 1]; qx <- seq_len(nI); qx[qfix] <- NA; map$logq <- factor(qx)
@@ -267,10 +282,11 @@ jb3ms_model <- function(pe.corr = c("none", "common", "full"), eta = c("rw", "no
   }
   Cs <- apply(Csf, c(1, 3), sum)
   logP <- matrix(0, S, N); lqE <- matrix(0, S, Fl)
-  eta0 <- matrix(0, Fl, N); logaE <- rep(0, Fl)
-  for(f in unique(dat$E_f)){ w <- dat$E_f == f
+  eta0 <- matrix(0, Fl, N); logaE <- rep(0, dat$nK)
+  for(f in unique(dat$E_f)){ ks <- unique(dat$E_k[dat$E_f == f]); w <- dat$E_k == ks[1]
     le <- stats::approx(dat$E_t[w], dat$logEobs[w], xout = seq_len(N), rule = 2)$y
-    eta0[f, ] <- le - le[1]; logaE[f] <- le[1] }
+    eta0[f, ] <- le - le[1]; logaE[ks[1]] <- le[1]
+    for(k in ks[-1]){ w2 <- dat$E_k == k; logaE[k] <- mean(dat$logEobs[w2] - eta0[f, dat$E_t[w2]]) } }
   base <- if(dat$est.eta) eta0 else dat$lE
   for(s in seq_len(S)){
     K <- dat$K.pr[s, 1]; r <- dat$r.pr[s, 1]; m <- dat$m[s]
@@ -350,7 +366,7 @@ jb3ms_nll <- function(par, dat){
     logEobs <- RTMB::OBS(logEobs)
     sdE <- if(est.sdE) sqrt(exp(2*logsdE) + E_se^2) else E_se
     Emu <- RTMB::AD(numeric(nE))
-    for(o in seq_len(nE)) Emu[o] <- logaE[E_f[o]] + eta[E_f[o], E_t[o]] - creepE[E_f[o]]*(E_t[o] - 1)
+    for(o in seq_len(nE)) Emu[o] <- logaE[E_k[o]] + eta[E_f[o], E_t[o]] - creepE[E_k[o]]*(E_t[o] - 1)
     nll <- nll - sum(dn(logEobs, Emu, sdE, TRUE))
     if(est.sdE) nll <- nll - dn(logsdE, log(0.1), 1, TRUE)
   }
