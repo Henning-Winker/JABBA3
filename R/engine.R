@@ -135,7 +135,7 @@ jb3_setup <- function(data, priors, model, peels = 0, index.peels = 0, prior.onl
 }
 
 # starting values from a deterministic trajectory at the prior medians
-# warm start from a previous fit (jb3_warm()): parameters of the same length are taken over, the states (logP) and
+# warm start from a previous fit (jb3_warmup()): parameters of the same length are taken over, the states (logP) and
 # catch deviations are extended by their last value / zero when the series is longer, and K and q are rescaled to the
 # internal catch units of the new data (catch / mean catch)
 .warm_par <- function(par, warm, mucatch){
@@ -160,8 +160,8 @@ jb3_setup <- function(data, priors, model, peels = 0, index.peels = 0, prior.onl
 #' @param fit a \code{jabba3()} fit (RTMB engine)
 #' @return list(par, mucatch) to pass as \code{model$inits}
 #' @export
-jb3_warm <- function(fit){
-  o <- fit$obj; if(is.null(o)) stop("jb3_warm() needs a fit with the RTMB object", call. = FALSE)
+jb3_warmup <- function(fit){
+  o <- fit$obj; if(is.null(o)) stop("jb3_warmup() needs a fit with the RTMB object", call. = FALSE)
   o$fn(fit$opt$par)
   list(par = o$env$parList(fit$opt$par, o$env$last.par.best), mucatch = fit$mucatch)
 }

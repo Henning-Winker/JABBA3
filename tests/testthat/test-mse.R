@@ -58,7 +58,7 @@ test_that("jabba3.sa() and jabba3.hcr() work as mse est/hcr steps", {
   expect_equal(unname(tb), unname(t50))
 })
 
-test_that("jb3_warm() warm starts reproduce the multi-start mode with one start", {
+test_that("jb3_warmup() warm starts reproduce the multi-start mode with one start", {
   data(ss3_examples, package = "JABBA3")
   x <- ss3_examples$sbr; se <- x$se; se$MOR <- se$MOR*2
   n <- nrow(x$catch); y0 <- x$catch$year[n - 3]
@@ -66,7 +66,7 @@ test_that("jb3_warm() warm starts reproduce the multi-start mode with one start"
   d0 <- jb3_data(sub(x$catch, y0), sub(x$cpue, y0), sub(se, y0))
   m <- jb3_model(shape = "schaefer", sdi.est = FALSE)
   f0 <- suppressWarnings(jabba3(d0, jb3_priors(d0, r = c(0.374, 0.3)), m, se = FALSE, osa = FALSE))
-  w <- jb3_warm(f0)
+  w <- jb3_warmup(f0)
   expect_named(w, c("par", "mucatch"))
   d <- jb3_data(x$catch, x$cpue, se); pr <- jb3_priors(d, r = c(0.374, 0.3))
   fb <- suppressWarnings(jabba3(d, pr, m, se = FALSE, osa = FALSE))
