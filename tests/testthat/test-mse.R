@@ -57,3 +57,25 @@ test_that("jabba3.sa() and jabba3.hcr() work as mse est/hcr steps", {
   tb <- jabba3.hcr(est2$stk, est2$ind, args, est2$tracking, ftgt = 0.8, dlow = 0.85, dupp = 1.15, bpa = 10)$ctrl$value
   expect_equal(unname(tb), unname(t50))
 })
+
+test_that("jb3_warm() warm starts reproduce the multi-start mode with one start", {
+  data(ss3_examples, package = "JABBA3")
+  x <- ss3_examples$sbr; se <- x$se; se$MOR <- se$MOR*2
+  n <- nrow(x$catch); y0 <- x$catch$year[n - 3]
+  sub <- function(df, y) df[df$year <= y, ]
+  d0 <- jb3_data(sub(x$catch, y0), sub(x$cpue, y0), sub(se, y0))
+  m <- jb3_model(shape = "schaefer", sdi.est = FALSE)
+  f0 <- suppressWarnings(jabba3(d0, jb3_priors(d0, r = c(0.374, 0.3)), m, se = FALSE, osa = FALSE))
+  w <- jb3_warm(f0)
+  expect_named(w, c("par", "mucatch"))
+  d <- jb3_data(x$catch, x$cpue, se); pr <- jb3_priors(d, r = c(0.374, 0.3))
+  fb <- suppressWarnings(jabba3(d, pr, m, se = FALSE, osa = FALSE))
+  mw <- m; mw$inits <- w
+  fw <- suppressWarnings(jabba3(d, pr, mw, se = FALSE, osa = FALSE))
+  expect_equal(fw$opt$objective, fb$opt$objective, tolerance = 1e-4)
+  expect_equal(fw$pars["K", "est"], fb$pars["K", "est"], tolerance = 1e-3)
+  # a single prior-median start lands in the other (B above K) mode here
+  mp <- m; mp$inits <- "prior"
+  fp <- suppressWarnings(jabba3(d, pr, mp, se = FALSE, osa = FALSE))
+  expect_gt(fp$opt$objective, fb$opt$objective + 1)
+})

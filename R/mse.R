@@ -35,6 +35,13 @@
 #'   multi-start with a K profile, about 1 s per fit) or \code{"prior"} (one start from the prior medians, about 0.1 s,
 #'   but can settle in the wrong K mode: blackspot seabream B/Bmsy 0.69 instead of 0.12, objective +5) or
 #'   \code{"spict"}. Fits that do not converge are refitted with \code{"best"}.
+#' @param warm warm starts: \code{"auto"} (default) tunes each iteration once with \code{inits} (the multi-start search)
+#'   on the data of the first management year and then starts every later fit from the tuning fit's mode with a single
+#'   optimiser start (the tuned values are passed on to later years through \code{mp()}'s est args); a list with one
+#'   \code{jb3_warm()} result (or fit) per iteration from an external tuning on the current data; \code{"none"}: every
+#'   fit uses \code{inits}. Fits that do not converge from the warm start are refitted with \code{"best"}.
+#' @param warm.update if \code{TRUE}, the warm start is updated to the latest converged fit each year; \code{FALSE}
+#'   (default) keeps the tuning fit's values
 #' @param sdb.fixed if \code{TRUE}, the process error SD is fixed at the median of its prior (the life-history
 #'   \code{"fishlife"} prior of \code{jb3_priors()}, for the model shape) instead of estimated: fewer parameters and
 #'   more stable fits across MSE years; a numeric value fixes it at that value
@@ -59,9 +66,11 @@
 #' @export
 jabba3.sa <- function(stk, idx, args, tracking, priors = NULL, model = jb3_model(), indices = NULL, start = NULL,
                       nyrs = NULL, catch.se = NULL, ndraws = 0, nstart = 1, inits = c("best", "prior", "spict"),
-                      sdb.fixed = FALSE, drop.nonconv = TRUE, keep.fits = TRUE, verbose = FALSE, ...){
+                      warm = "auto", warm.update = FALSE, sdb.fixed = FALSE, drop.nonconv = TRUE, keep.fits = TRUE, verbose = FALSE, ...){
   inits <- match.arg(inits)
   if(is.null(model$inits)) model$inits <- inits
+  wl <- if(is.list(warm)) lapply(warm, function(w) if(inherits(w, "jabba3")) jb3_warm(w) else w) else NULL
+  if(!is.null(wl) && length(wl) < args$it) wl <- rep(wl, length.out = args$it)
   .need("FLCore", "jabba3.sa() needs FLCore"); .need("mse", "jabba3.sa() needs mse")
   it <- args$it; ay <- args$ay; dy <- as.numeric(args$dy)
   y1 <- start %||% args$y0 %||% as.numeric(dimnames(stk)$year[1])
@@ -98,13 +107,15 @@ jabba3.sa <- function(stk, idx, args, tracking, priors = NULL, model = jb3_model
     if(inherits(pr, "error")) return(list(ok = FALSE, msg = conditionMessage(pr)))
     if(is.numeric(sdb.fixed)) model$sdb.fixed <- sdb.fixed
     else if(isTRUE(sdb.fixed)) model$sdb.fixed <- unname(.sdb_prior_model(pr, model$m)[1])
+    mi <- model
+    if(!is.null(wl) && !is.null(wl[[i]])) mi$inits <- wl[[i]]
     eng <- if(ncol(d$I) == 0) "nuts" else "rtmb"
     if(eng == "nuts") return(list(ok = FALSE, msg = "no index: catch-only fits are not supported in jabba3.sa()"))
-    f <- tryCatch(suppressMessages(suppressWarnings(jabba3(d, pr, model, engine = "rtmb", se = FALSE, osa = FALSE,
+    f <- tryCatch(suppressMessages(suppressWarnings(jabba3(d, pr, mi, engine = "rtmb", se = FALSE, osa = FALSE,
                                                            nstart = nstart, ...))), error = function(e) e)
     tier <- if(inherits(f, "error")) "fail" else f$convergence$tier %||% "fail"
-    if(!tier %in% c("ok", "warning") && !identical(model$inits, "best")){
-      m2 <- model; m2$inits <- "best"
+    if(!tier %in% c("ok", "warning") && !identical(mi$inits, "best")){
+      m2 <- mi; m2$inits <- "best"
       f2 <- tryCatch(suppressMessages(suppressWarnings(jabba3(d, pr, m2, engine = "rtmb", se = FALSE, osa = FALSE,
                                                               nstart = max(nstart, 2), ...))), error = function(e) e)
       if(!inherits(f2, "error")){ f <- f2; tier <- f$convergence$tier %||% "fail" }
@@ -166,7 +177,13 @@ jabba3.sa <- function(stk, idx, args, tracking, priors = NULL, model = jb3_model
   mse::track(tracking, "K.est", as.character(ay)) <- K
   mse::track(tracking, "sdb.est", as.character(ay)) <- par1("sdb", "pars")
 
-  list(stk = out, ind = ind, tracking = tracking)
+  # warm starts for later years (passed back to the est args by mp())
+  wout <- NULL
+  if(identical(warm, "auto") || (is.list(warm) && warm.update))
+    wout <- lapply(seq_len(it), function(i){
+      if(use[i]) tryCatch(jb3_warm(res[[i]]$fit), error = function(e) NULL) else if(!is.null(wl)) wl[[i]] else NULL })
+
+  list(stk = out, ind = ind, tracking = tracking, args = if(!is.null(wout)) list(warm = wout) else NULL)
 }
 
 # FLIndex (age) -> FLIndexBiomass; FLIndexBiomass unchanged

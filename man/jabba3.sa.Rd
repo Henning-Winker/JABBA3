@@ -18,6 +18,8 @@ jabba3.sa(
   ndraws = 0,
   nstart = 1,
   inits = c("best", "prior", "spict"),
+  warm = "auto",
+  warm.update = FALSE,
   sdb.fixed = FALSE,
   drop.nonconv = TRUE,
   keep.fits = TRUE,
@@ -57,6 +59,15 @@ together with the data of the iteration (e.g. \code{list(r = c(0.3, 0.4), K = "h
 multi-start with a K profile, about 1 s per fit) or \code{"prior"} (one start from the prior medians, about 0.1 s,
 but can settle in the wrong K mode: blackspot seabream B/Bmsy 0.69 instead of 0.12, objective +5) or
 \code{"spict"}. Fits that do not converge are refitted with \code{"best"}.}
+
+\item{warm}{warm starts: \code{"auto"} (default) tunes each iteration once with \code{inits} (the multi-start search)
+on the data of the first management year and then starts every later fit from the tuning fit's mode with a single
+optimiser start (the tuned values are passed on to later years through \code{mp()}'s est args); a list with one
+\code{jb3_warm()} result (or fit) per iteration from an external tuning on the current data; \code{"none"}: every
+fit uses \code{inits}. Fits that do not converge from the warm start are refitted with \code{"best"}.}
+
+\item{warm.update}{if \code{TRUE}, the warm start is updated to the latest converged fit each year; \code{FALSE}
+(default) keeps the tuning fit's values}
 
 \item{sdb.fixed}{if \code{TRUE}, the process error SD is fixed at the median of its prior (the life-history
 \code{"fishlife"} prior of \code{jb3_priors()}, for the model shape) instead of estimated: fewer parameters and
