@@ -138,3 +138,62 @@ jbplot_ms_eq <- function(fit, fleet = NULL, lambda = seq(0, 3, by = 0.02), nyear
     ggplot2::labs(x = paste("Effort multiplier", if(is.null(fleet)) "(all fleets)" else paste0("(", fleet, ")")), y = "Equilibrium yield", colour = NULL) +
     ggplot2::theme_bw()
 }
+
+#' Aggregated (species-combined) status relative to multi-species MSY
+#'
+#' Sums biomass and catch over species and compares them with the multi-species MSY point, i.e. the
+#' common effort multiplier that maximises total equilibrium yield (all fleets scaled together).
+#' This gives a "combined stock" view of a multi-species fit that can be set beside the species
+#' statuses and beside a species-combined (aggregated) assessment.
+#'
+#' @param fit a [jabba3_ms()] fit.
+#' @param nyears recent years averaged for the harvest rate per unit effort.
+#' @return list with `ts` (by year: total biomass B, total catch C, B/B_MMSY, H/H_MMSY where H = C/B,
+#'   and the species B/Bmsy), and `ref` (MMSY, B_MMSY, H_MMSY, effort multiplier at MMSY, and the
+#'   species B/Bmsy at MMSY).
+#' @export
+jb3ms_aggregate <- function(fit, nyears = 3){
+  ep <- .ms_eqpars(fit, nyears)
+  sp <- ep$species
+  tot <- function(a) sum(.ms_eq(ep, rep(a, length(ep$fleets)))$Y)
+  grid <- seq(0, 10, by = 0.01)
+  a0 <- grid[which.max(sapply(grid, tot))]
+  a <- stats::optimize(tot, c(max(0, a0 - 0.01), a0 + 0.01), maximum = TRUE)$maximum
+  e <- .ms_eq(ep, rep(a, length(ep$fleets)))
+  BmsyK <- ep$m^(-1/(ep$m - 1))
+  Bmmsy <- sum(e$BBmsy*BmsyK*ep$K); MMSY <- sum(e$Y)
+  ts <- jb3ms_ts(fit)
+  b <- ts[ts$qname == "B/Bmsy", ]; cc <- ts[ts$qname == "Catch", ]
+  B <- tapply(b$est*BmsyK[match(b$species, sp)]*ep$K[match(b$species, sp)], b$year, sum)
+  C <- tapply(cc$est, cc$year, sum)
+  out <- data.frame(year = as.numeric(names(B)), B = as.numeric(B), C = as.numeric(C))
+  out$BBmmsy <- out$B/Bmmsy
+  out$HHmmsy <- (out$C/out$B)/(MMSY/Bmmsy)
+  for(s in sp) out[[paste0("BBmsy_", s)]] <- b$est[b$species == s]
+  list(ts = out, ref = list(MMSY = MMSY, Bmmsy = Bmmsy, Hmmsy = MMSY/Bmmsy, lambda = a,
+                            BBmsy_at_mmsy = stats::setNames(e$BBmsy, sp), MSY = stats::setNames(e$MSY, sp)))
+}
+
+#' Multi-species production curve
+#'
+#' Equilibrium yield against equilibrium biomass along a common effort multiplier, for each species and
+#' for the species total, with the estimated trajectory of total biomass and catch on top.
+#' @param fit a [jabba3_ms()] fit.
+#' @param lambda effort multipliers (relative to recent effort) that trace the curves.
+#' @param nyears recent years averaged for the harvest rate per unit effort.
+#' @export
+jbplot_ms_production <- function(fit, lambda = seq(0, 6, by = 0.02), nyears = 3){
+  ep <- .ms_eqpars(fit, nyears); BmsyK <- ep$m^(-1/(ep$m - 1))
+  eq <- do.call(rbind, lapply(lambda, function(a){ e <- .ms_eq(ep, rep(a, length(ep$fleets)))
+    data.frame(lambda = a, species = ep$species, B = e$BBmsy*BmsyK*ep$K, Y = e$Y) }))
+  tot <- stats::aggregate(cbind(B, Y) ~ lambda, eq, sum); tot$species <- "Total"
+  d <- rbind(eq, tot[, names(eq)])
+  ag <- jb3ms_aggregate(fit, nyears)
+  ggplot2::ggplot(d, ggplot2::aes(.data$B, .data$Y, colour = .data$species)) +
+    ggplot2::geom_line(linewidth = 0.8) +
+    ggplot2::geom_path(data = ag$ts, ggplot2::aes(.data$B, .data$C), colour = "grey40", inherit.aes = FALSE) +
+    ggplot2::geom_point(data = ag$ts[nrow(ag$ts), ], ggplot2::aes(.data$B, .data$C), colour = "black", size = 2, inherit.aes = FALSE) +
+    ggplot2::annotate("point", x = ag$ref$Bmmsy, y = ag$ref$MMSY, colour = "black", shape = 4, size = 3) +
+    ggplot2::labs(x = "Equilibrium biomass", y = "Equilibrium yield / catch", colour = NULL) +
+    ggplot2::theme_bw()
+}
