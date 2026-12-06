@@ -110,7 +110,10 @@ jb3_setup <- function(data, priors, model, peels = 0, index.peels = 0, prior.onl
   dat$maxC.int <- mC/mucatch                       # max catch (internal units) for the r-based plausibility bound
   dat$sdc.rel <- dat$sdc/(model$sdc[1] %||% 0.1)
   inits <- model$inits %||% (if(priors$K[3] != 1) "best" else "prior")
+  warm <- if(is.list(inits)) inits else NULL
+  if(!is.null(warm)) inits <- "warm"
   par <- jb3_inits(dat, start = if(identical(inits, "spict")) "spict" else "prior")
+  if(!is.null(warm)) par <- .warm_par(par, warm, mucatch)
   map <- list()
   if(!dat$est.m) map$logm <- factor(NA)
   if(!dat$est.sdb) map$logsdb <- factor(NA)
@@ -132,6 +135,37 @@ jb3_setup <- function(data, priors, model, peels = 0, index.peels = 0, prior.onl
 }
 
 # starting values from a deterministic trajectory at the prior medians
+# warm start from a previous fit (jb3_warmup()): parameters of the same length are taken over, the states (logP) and
+# catch deviations are extended by their last value / zero when the series is longer, and K and q are rescaled to the
+# internal catch units of the new data (catch / mean catch)
+.warm_par <- function(par, warm, mucatch){
+  w <- warm$par; s <- log((warm$mucatch %||% mucatch)/mucatch)
+  for(nm in intersect(names(par), names(w))){
+    v <- as.numeric(w[[nm]]); n <- length(par[[nm]])
+    if(!all(is.finite(v))) next
+    if(nm == "logK") v <- v + s
+    if(nm == "logq") v <- v - s
+    if(length(v) == n) par[[nm]] <- v
+    else if(nm %in% c("logP", "cdev") && length(v) < n && length(v) > 0)
+      par[[nm]] <- c(v, rep(if(nm == "logP") v[length(v)] else 0, n - length(v)))
+  }
+  par
+}
+
+#' Warm-start values from a JABBA3 fit
+#'
+#' Returns the parameter values at the mode of \code{fit} for \code{jb3_model(inits = )}: a refit to updated data
+#' (e.g. one more year in an MSE, or a retrospective peel) then starts from the previous mode with a single optimiser
+#' start instead of the multi-start search. Used by \code{jabba3.sa()}.
+#' @param fit a \code{jabba3()} fit (RTMB engine)
+#' @return list(par, mucatch) to pass as \code{model$inits}
+#' @export
+jb3_warmup <- function(fit){
+  o <- fit$obj; if(is.null(o)) stop("jb3_warmup() needs a fit with the RTMB object", call. = FALSE)
+  o$fn(fit$opt$par)
+  list(par = o$env$parList(fit$opt$par, o$env$last.par.best), mucatch = fit$mucatch)
+}
+
 # start = "prior": prior medians (K = K prior median, r = r prior median, bkinit = bkinit prior median)
 # start = "spict": as spict::check.inp(): K = 4 x max catch, MSY from spict's guess.m() (regression of catch on catch/index;
 #   mean catch if the fit is poor), r = MSY m / (K Bmsy/K), bkinit 0.8

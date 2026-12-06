@@ -124,7 +124,11 @@ jb3_optimise <- function(setup, nstart = 4, silent = TRUE){
     # FU32: mode at 6 x max catch; a soft cap at the r-based bound still lands outside its basin). Released fits are
     # compared on the full objective, so the grid itself never enters the result.
     if(is.finite(dat$maxC.int %||% NA) && is.null(setup$map$logK)){
-      kg <- 2*1.2^(0:24)                                   # 2 to 159 x max catch, ratio 1.2 (narrow K basins)
+      # grid 2 to ~170 x max catch, ratio 1.5 (12 points; ratio 1.2 with 25 points before 6 Dec 2026: same mode in 36
+      # benchmark fits incl. the seabream two-mode case, 3x faster). options(jabba3.kgrid.ratio = 1.2,
+      # jabba3.kgrid.starts = 2) restores the finer grid with two starts per point.
+      kr <- getOption("jabba3.kgrid.ratio", 1.5)
+      kg <- 2*kr^(0:ceiling(log(80)/log(kr)))
       p0 <- cand[[which.min(vapply(cand, function(b) if(is.null(b)) Inf else b$opt$objective, 0))]]
       p0 <- if(is.null(p0)) setup$par else { p0$obj$fn(p0$opt$par); p0$obj$env$parList(p0$opt$par, p0$obj$env$last.par.best)[names(setup$par)] }
       mp <- c(setup$map, list(logK = factor(NA)))
@@ -140,7 +144,8 @@ jb3_optimise <- function(setup, nstart = 4, silent = TRUE){
       }
       prof <- lapply(kg, function(k){
         pa <- p0; pa$logK <- log(k*dat$maxC.int); pb <- setup$par; pb$logK <- log(k*dat$maxC.int)
-        a <- prof1(pa); b <- prof1(pb); if(b$nll < a$nll) b else a
+        a <- prof1(pa); if(getOption("jabba3.kgrid.starts", 1) < 2) return(a)
+        b <- prof1(pb); if(b$nll < a$nll) b else a
       })
       pn <- vapply(prof, `[[`, 0, "nll")
       lm <- which(is.finite(pn) & pn <= c(Inf, pn[-length(pn)]) & pn <= c(pn[-1], Inf))
