@@ -109,7 +109,7 @@ jb3_priors <- function(data = NULL, r = c(0.2, 0.5, 1), K = "half8", K.cv = 1, b
     if(sdb.type == "igamma") c(median = NA, log.sd = NA, on = 1) else pr3(sdb, "sdb")
   if(!is.null(q)){ q <- matrix(q, ncol = 3, dimnames = list(NULL, c("median", "log.sd", "on")))
     off <- !is.finite(q[, 1]) | q[, 1] <= 0 | !is.finite(q[, 2]) | q[, 3] == 0   # NA median or on = 0: flat on log q
-    q[off, ] <- matrix(c(1, 1, 0), sum(off), 3, byrow = TRUE) }
+    if(any(off)) q[off, ] <- matrix(c(1, 1, 0), sum(off), 3, byrow = TRUE) }
   m <- pr3(m, "m")
   kdyn.auto <- is.null(kdyn)
   if(kdyn.auto) kdyn <- c(.kdyn_hmsy(r[["median"]]/2), 0.15, 1)
