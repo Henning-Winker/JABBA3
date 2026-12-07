@@ -4,7 +4,15 @@
 \alias{jbplot_hcxval}
 \title{Hindcast cross-validation plot with MASE}
 \usage{
-jbplot_hcxval(hc, nyears = 5, adj = FALSE, ncol = NULL, indices = NULL)
+jbplot_hcxval(
+  hc,
+  nyears = 5,
+  adj = FALSE,
+  ncol = NULL,
+  indices = NULL,
+  ci = FALSE,
+  fit = NULL
+)
 }
 \arguments{
 \item{hc}{output of \code{\link{jb3_hindcast}()}}
@@ -16,6 +24,12 @@ jbplot_hcxval(hc, nyears = 5, adj = FALSE, ncol = NULL, indices = NULL)
 \item{ncol}{facet columns}
 
 \item{indices}{optional subset of indices to show (e.g. the dominant ones)}
+
+\item{ci}{show the 95\% interval of the observations (observation error SD of the reference fit, input SE plus any
+estimated extra SD) as a grey band, as in \code{jbplot_retro()}}
+
+\item{fit}{the reference fit, for \code{ci = TRUE} when \code{hc} does not carry the observation SDs (hindcasts from
+earlier versions or built from retrospective peels)}
 }
 \value{
 a ggplot; the MASE table in attribute "mase"

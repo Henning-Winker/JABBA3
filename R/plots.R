@@ -699,8 +699,12 @@ jbplot_retro <- function(retro, type = c("B/Bmsy", "F/Fmsy", "B", "F"), ncol = N
 #' @param ncol facet columns
 #' @return a ggplot; the MASE table in attribute "mase"
 #' @param indices optional subset of indices to show (e.g. the dominant ones)
+#' @param ci show the 95\% interval of the observations (observation error SD of the reference fit, input SE plus any
+#'   estimated extra SD) as a grey band, as in \code{jbplot_retro()}
+#' @param fit the reference fit, for \code{ci = TRUE} when \code{hc} does not carry the observation SDs (hindcasts from
+#'   earlier versions or built from retrospective peels)
 #' @export
-jbplot_hcxval <- function(hc, nyears = 5, adj = FALSE, ncol = NULL, indices = NULL){
+jbplot_hcxval <- function(hc, nyears = 5, adj = FALSE, ncol = NULL, indices = NULL, ci = FALSE, fit = NULL){
   d <- hc$pred; ty <- hc$terminal; np <- hc$n; ms <- hc$mase
   keep <- ms$index[ms$n.eval > 0]; if(!is.null(indices)) keep <- intersect(keep, indices); d <- d[d$index %in% keep & d$year >= ty - np - nyears, ]; ms <- ms[ms$index %in% keep, ]
   peels <- 0:np; plab <- ifelse(peels == 0, "Reference", as.character(ty - peels))
@@ -710,7 +714,17 @@ jbplot_hcxval <- function(hc, nyears = 5, adj = FALSE, ncol = NULL, indices = NU
   ob <- d[d$peel == 0 & is.finite(d$obs), ]
   lab <- stats::setNames(if(adj) sprintf("%s\nMASE = %.2f (adj. %.2f)", ms$index, ms$MASE, ms$MASE.adj) else
     sprintf("%s\nMASE = %.2f", ms$index, ms$MASE), ms$index)
-  p <- ggplot2::ggplot(ln, ggplot2::aes(.data$year, .data$hat, colour = .data$run)) +
+  p <- ggplot2::ggplot(ln, ggplot2::aes(.data$year, .data$hat, colour = .data$run))
+  if(ci){
+    os <- if(!is.null(hc$obs$sd)) hc$obs else if(!is.null(fit)) fit$index[is.finite(fit$index$obs), c("index", "year", "obs", "sd")] else NULL
+    if(is.null(os)) warning("ci = TRUE needs observation SDs: pass the reference fit (fit = )", call. = FALSE) else {
+      os <- os[os$index %in% keep & is.finite(os$sd) & os$year >= min(d$year), ]
+      os$lci <- os$obs*exp(-1.96*os$sd); os$uci <- os$obs*exp(1.96*os$sd)
+      if(nrow(os)) p <- p + ggplot2::geom_ribbon(data = os, ggplot2::aes(.data$year, ymin = .data$lci, ymax = .data$uci), inherit.aes = FALSE,
+                                                 fill = "grey80", alpha = 0.7, colour = NA)
+    }
+  }
+  p <- p +
     ggplot2::geom_line(data = ob, ggplot2::aes(y = .data$obs), linetype = 2, colour = "grey60") +
     ggplot2::geom_point(data = ob, ggplot2::aes(y = .data$obs), shape = 21, colour = "black", fill = "white", size = 2.8) +
     ggplot2::geom_line(linewidth = 0.6) + ggplot2::geom_point(data = pr, size = 2) +

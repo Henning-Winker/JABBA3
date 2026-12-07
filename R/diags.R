@@ -95,5 +95,6 @@ jb3_hindcast <- function(fit, n = 5, MAE.base.adj = 0.1){
     a <- mean(abs(r$pred.res)); b <- mean(abs(r$naive.res))
     data.frame(index = di$index[1], MASE = a/b, MASE.adj = a/max(b, MAE.base.adj), MAE.PR = a, MAE.base = b, n.eval = nrow(r))
   }))
-  structure(list(pred = pred, mase = mase, run = fit$run, terminal = ty, n = n), class = "jb3hindcast")
+  ob <- ix0[is.finite(ix0$obs), intersect(c("index", "year", "obs", "sd"), names(ix0))]
+  structure(list(pred = pred, mase = mase, run = fit$run, terminal = ty, n = n, obs = ob), class = "jb3hindcast")
 }

@@ -68,7 +68,8 @@ The diffuse inverse-gamma(0.001, 0.001) is not recommended for the posterior mod
 \item{sigR}{recruitment SD used by \code{sdb = "fishlife"} (0.5 when unknown)}
 
 \item{q}{catchability: \code{NULL} = flat on log q for every q (default); otherwise a matrix (or vector) with one row
-\code{c(median, log.sd, on)} per catchability group}
+\code{c(median, log.sd, on)} per catchability group; a row with \code{on = 0} or an NA median leaves that q flat, e.g.
+\code{q = rbind(c(1.3, 0.47, 1), c(NA, NA, 0))} for a prior on the first index only}
 
 \item{m}{Pella-Tomlinson shape: off by default (m fixed from \code{BmsyK} in \code{\link{jb3_model}()});
 \code{c(median, log.sd, 1)} to estimate m}

@@ -33,7 +33,8 @@
 #'   (diffuse); JABBA's default is c(4, 0.01) (sdb mode 0.05).
 #' @param sigR recruitment SD used by \code{sdb = "fishlife"} (0.5 when unknown)
 #' @param q catchability: \code{NULL} = flat on log q for every q (default); otherwise a matrix (or vector) with one row
-#'   \code{c(median, log.sd, on)} per catchability group
+#'   \code{c(median, log.sd, on)} per catchability group; a row with \code{on = 0} or an NA median leaves that q flat, e.g.
+#'   \code{q = rbind(c(1.3, 0.47, 1), c(NA, NA, 0))} for a prior on the first index only
 #' @param m Pella-Tomlinson shape: off by default (m fixed from \code{BmsyK} in \code{\link{jb3_model}()});
 #'   \code{c(median, log.sd, 1)} to estimate m
 #' @param kdyn depletion dependence of the process error SD (\code{sdb.form = "dyn"}), \code{c(mean, sd, on)} normal
@@ -106,7 +107,9 @@ jb3_priors <- function(data = NULL, r = c(0.2, 0.5, 1), K = "half8", K.cv = 1, b
   sdb.type <- if(is.character(sdb)) match.arg(sdb, c("fishlife", "igamma")) else "lognormal"
   sdb <- if(sdb.type == "fishlife") pr3(c(.sdb_hmsy(r[["median"]]/2, sigR, sdb.pct), 0.3, 1), "sdb") else
     if(sdb.type == "igamma") c(median = NA, log.sd = NA, on = 1) else pr3(sdb, "sdb")
-  if(!is.null(q)){ q <- matrix(q, ncol = 3, dimnames = list(NULL, c("median", "log.sd", "on"))) }
+  if(!is.null(q)){ q <- matrix(q, ncol = 3, dimnames = list(NULL, c("median", "log.sd", "on")))
+    off <- !is.finite(q[, 1]) | q[, 1] <= 0 | !is.finite(q[, 2]) | q[, 3] == 0   # NA median or on = 0: flat on log q
+    q[off, ] <- matrix(c(1, 1, 0), sum(off), 3, byrow = TRUE) }
   m <- pr3(m, "m")
   kdyn.auto <- is.null(kdyn)
   if(kdyn.auto) kdyn <- c(.kdyn_hmsy(r[["median"]]/2), 0.15, 1)
