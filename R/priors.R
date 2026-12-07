@@ -107,7 +107,8 @@ jb3_priors <- function(data = NULL, r = c(0.2, 0.5, 1), K = "half8", K.cv = 1, b
   sdb.type <- if(is.character(sdb)) match.arg(sdb, c("fishlife", "igamma")) else "lognormal"
   sdb <- if(sdb.type == "fishlife") pr3(c(.sdb_hmsy(r[["median"]]/2, sigR, sdb.pct), 0.3, 1), "sdb") else
     if(sdb.type == "igamma") c(median = NA, log.sd = NA, on = 1) else pr3(sdb, "sdb")
-  if(!is.null(q)){ q <- matrix(q, ncol = 3, dimnames = list(NULL, c("median", "log.sd", "on")))
+  if(!is.null(q)){ if(is.null(dim(q)) && length(q) == 2) q <- c(q, 1)   # c(median, log.sd): prior on
+    q <- matrix(q, ncol = 3, dimnames = list(NULL, c("median", "log.sd", "on")))
     off <- !is.finite(q[, 1]) | q[, 1] <= 0 | !is.finite(q[, 2]) | q[, 3] == 0   # NA median or on = 0: flat on log q
     q[off, ] <- matrix(c(1, 1, 0), sum(off), 3, byrow = TRUE) }
   m <- pr3(m, "m")
