@@ -31,6 +31,9 @@
 #' @param bthr,blim as in \code{\link{jbplot_trj}()}
 #' @param obs single fit: add the observed indices scaled to biomass (I/q) and to B/Bmsy (I/(q Bmsy)) on the "B" and
 #'   "B/Bmsy" panels, coloured by index (as SPiCT)
+#' @param legend single fit with \code{obs}: position of the index legend, drawn once outside the panels (collected by
+#'   patchwork, as in ss3diags2): "bottom" (default), "right", "top" or "none"; \code{TRUE} / \code{FALSE} for "bottom" /
+#'   "none". Several runs: the run legend is always at the bottom
 #' @param base_size font size
 #' @return a patchwork (or a list of ggplots if patchwork is not installed)
 #' @examples
@@ -41,8 +44,10 @@
 #' }
 #' @export
 jabbaplot3 <- function(x, type = c("full", "simple"), panels = NULL, ncol = NULL, nested = FALSE, obs = TRUE, bthr = 0.5,
-                       blim = 0.3, base_size = 9){
+                       blim = 0.3, base_size = 9, legend = c("bottom", "right", "top", "none")){
   type <- match.arg(type)
+  if(is.logical(legend)) legend <- if(isTRUE(legend[1])) "bottom" else "none"
+  legend <- match.arg(legend, c("bottom", "right", "top", "none"))
   all <- c("B", "F", "Catch", "B/Bmsy", "F/Fmsy", "kobe", "procdev", "spdyn", "spphase")
   if(is.null(panels)) panels <- if(type == "full") all else c("B/Bmsy", "F/Fmsy", "Catch", "kobe")
   if(is.null(ncol)) ncol <- if(length(panels) <= 4) 2 else 3
@@ -51,6 +56,7 @@ jabbaplot3 <- function(x, type = c("full", "simple"), panels = NULL, ncol = NULL
   bad <- setdiff(panels, ok); if(length(bad)) stop("unknown panels: ", paste(bad, collapse = ", "), "; use any of ", paste(ok, collapse = ", "), call. = FALSE)
   fl <- .fitlist(x); multi <- length(fl) > 1; f1 <- fl[[1]]
   if(multi) panels[panels == "Catch"] <- "Catch/MSY"         # several runs: catch relative to each run's MSY
+  leg.panel <- if(!multi && obs) intersect(c("B", "B/Bmsy"), panels)[1] else NA   # the one panel that carries the index legend
   th <- theme_jabba3(base_size) + ggplot2::theme(legend.position = if(multi) "bottom" else "none")
   ttl <- function(p, t){                                   # strip title as on the facetted panels
     if(is.data.frame(p$data)) p$data$.panel <- t
@@ -66,8 +72,9 @@ jabbaplot3 <- function(x, type = c("full", "simple"), panels = NULL, ncol = NULL
         p <- p + ggplot2::geom_point(data = io, ggplot2::aes(.data$year, .data$value, fill = .data$index), shape = 21,
                                      size = 1.3, colour = "grey20", inherit.aes = FALSE) +
           ggplot2::scale_fill_manual(values = stats::setNames(jb3cols(length(unique(io$index))), unique(io$index)), name = NULL) +
-          ggplot2::theme(legend.position = c(0.99, 0.99), legend.justification = c(1, 1),
-                         legend.background = ggplot2::element_rect(fill = "white", colour = NA))
+          ggplot2::guides(fill = ggplot2::guide_legend(nrow = if(legend %in% c("bottom", "top")) ceiling(length(unique(io$index))/5) else NULL,
+                                                       override.aes = list(size = 2.5))) +
+          ggplot2::theme(legend.position = if(identical(pn, leg.panel)) legend else "none")   # drawn once, outside the panels
       }
       return(p)
     }
@@ -87,6 +94,8 @@ jabbaplot3 <- function(x, type = c("full", "simple"), panels = NULL, ncol = NULL
   if(!requireNamespace("patchwork", quietly = TRUE)) return(pl)
   p <- patchwork::wrap_plots(pl, ncol = ncol)
   if(multi) p <- p + patchwork::plot_layout(guides = "collect") & ggplot2::theme(legend.position = "bottom")
+  else if(!is.na(leg.panel) && legend != "none")
+    p <- p + patchwork::plot_layout(guides = "collect") + patchwork::plot_annotation(theme = ggplot2::theme(legend.position = legend))
   p
 }
 
