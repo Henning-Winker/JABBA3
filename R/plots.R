@@ -54,8 +54,9 @@ jb3cols <- function(n, alpha = 1){
   xy <- stats::quantile(seq(min(years), max(years)), c(0.2, 0.45, 0.75, 0.6, 0.3), names = FALSE)
   refs$x <- stats::ave(seq_len(nrow(refs)), refs$quant, FUN = function(i) xy[(seq_along(i) - 1) %% length(xy) + 1])
   list(ggplot2::geom_hline(data = refs, ggplot2::aes(yintercept = .data$value), colour = refs$colour, linetype = 2, linewidth = 0.5),
-       ggplot2::geom_label(data = refs, ggplot2::aes(x = .data$x, y = .data$value, label = .data$name), colour = refs$colour,
-                           size = size, fill = "white", label.size = 0, label.padding = ggplot2::unit(0.1, "lines"), inherit.aes = FALSE))
+       do.call(ggplot2::geom_label, c(list(data = refs, mapping = ggplot2::aes(x = .data$x, y = .data$value, label = .data$name),
+                                           colour = refs$colour, size = size, fill = "white", label.padding = ggplot2::unit(0.1, "lines"),
+                                           inherit.aes = FALSE), .noborder())))
 }
 
 # a fit, a workflow fit (steps = TRUE), or a list of fits -> named list of fits

@@ -68,7 +68,7 @@ jbplot_q <- function(fit, log = TRUE){
   p <- ggplot2::ggplot(dd, ggplot2::aes(.data$q, fill = .data$index, colour = .data$index)) +
     ggplot2::geom_density(alpha = 0.35, adjust = 1.2) +
     ggplot2::geom_vline(xintercept = 1, linewidth = 0.8) +
-    ggplot2::annotate("label", x = 1, y = Inf, label = paste("reference:", nm[1]), vjust = 1.3, hjust = -0.05, size = 3, label.size = 0) +
+    do.call(ggplot2::annotate, c(list("label", x = 1, y = Inf, label = paste("reference:", nm[1]), vjust = 1.3, hjust = -0.05, size = 3), .noborder())) +
     ggplot2::scale_fill_manual(values = cols, name = NULL) + ggplot2::scale_colour_manual(values = cols, name = NULL) +
     ggplot2::labs(x = paste("q relative to", nm[1]), y = "Density",
                   subtitle = if(!is.null(fit$nuts$stanfit)) "NUTS posterior" else "Lognormal approximation at the mode") +

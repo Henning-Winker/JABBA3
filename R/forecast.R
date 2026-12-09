@@ -413,8 +413,8 @@ jbplot_hcr <- function(x = NULL, ftgt = 1, btrigger = 0.5, blim = 0.3, bclose = 
     p <- p + ggplot2::geom_area(data = dd, ggplot2::aes(.data$b, .data$y), fill = "dodgerblue", alpha = 0.35) +
       ggplot2::annotate("segment", x = q[1], xend = q[3], y = x$Fadv, yend = x$Fadv, colour = "dodgerblue4", linewidth = 0.8) +
       ggplot2::annotate("point", x = q[2], y = x$Fadv, shape = 21, fill = "white", colour = "dodgerblue4", size = 3.5, stroke = 1.2) +
-      ggplot2::annotate("label", x = q[2], y = x$Fadv, label = sprintf("F_adv = %.2f Fmsy (%d)", x$Fadv, x$year), vjust = -0.8,
-                        size = 3, label.size = 0, fill = "white")
+      do.call(ggplot2::annotate, c(list("label", x = q[2], y = x$Fadv, label = sprintf("F_adv = %.2f Fmsy (%d)", x$Fadv, x$year),
+                                        vjust = -0.8, size = 3, fill = "white"), .noborder()))
   }
   p + ggplot2::coord_cartesian(xlim = c(0, bmax), ylim = c(0, fmax), expand = FALSE) +
     ggplot2::labs(x = expression(B/B[MSY]), y = expression(F/F[MSY]),
