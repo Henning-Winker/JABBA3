@@ -1,6 +1,8 @@
 # Internal helpers
 
 `%||%` <- function(a, b) if(is.null(a)) b else a
+# label without a border: ggplot2 >= 4.0 uses linewidth (label.size was dropped), earlier versions label.size
+.noborder <- function() if(utils::packageVersion("ggplot2") >= "4.0.0") list(linewidth = 0) else list(label.size = 0)
 
 # smooth bounds: exact away from the bound, differentiable at it (needed for a well-conditioned Laplace Hessian)
 .smax <- function(x, a, eps = 1e-8) a + 0.5*((x - a) + sqrt((x - a)^2 + eps))
