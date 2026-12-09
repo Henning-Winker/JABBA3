@@ -14,7 +14,8 @@ jabbaplot3(
   obs = TRUE,
   bthr = 0.5,
   blim = 0.3,
-  base_size = 9
+  base_size = 9,
+  legend = c("bottom", "right", "top", "none")
 )
 
 \method{plot}{jabba3}(x, type = c("full", "simple"), ...)
@@ -39,6 +40,10 @@ jabbaplot3(
 \item{bthr, blim}{as in \code{\link{jbplot_trj}()}}
 
 \item{base_size}{font size}
+
+\item{legend}{single fit with \code{obs}: position of the index legend, drawn once outside the panels (collected by
+patchwork, as in ss3diags2): "bottom" (default), "right", "top" or "none"; \code{TRUE} / \code{FALSE} for "bottom" /
+"none". Several runs: the run legend is always at the bottom}
 
 \item{...}{passed to \code{jabbaplot3()}}
 }
