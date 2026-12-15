@@ -1,5 +1,5 @@
 # Builds data/ss3_examples.rda and data/spict_examples.rda from the BioProcDyn analyses (branch wkbmsyspict):
-#   ss3_examples: North Sea sole (sol.27.4) and blackspot seabream (sbr, GFCM GSA 1 and 3): JABBA3 inputs (data frames),
+#   ss3_examples: North Sea sole (sol.27.4): JABBA3 inputs (data frames),
 #                 priors used in the guide, and the SS3 reference trajectories (data.frame(year, quant, est, lci, uci))
 #   spict_examples: WKBMSYSPiCT3 benchmark inputs (SPiCT inp lists) for nep FU32, aru.27.1234a, dab.27.22-32 and
 #                 cod.27.2.coastS, with the SPiCT fit trajectories in the same format
@@ -19,16 +19,8 @@ sol <- list(stock = "North Sea sole (sol.27.4)", catch = ct, cpue = ix, se = sx,
               priors = list(r = c(0.181, 0.206), BmsyK = 0.336, lag = 2, rho = 0.72, note = "age-structured equilibrium of the 1970-80 benchmark biology (EB state); GT 6.6, a_mat 2"),
               refpts = c(SSB0 = 276000, SSBmsy = 67100, Fmsy = 0.301, MSY = 20000), h = fl$h),
   biology = fl$bio.at.age, ss3 = s3)
-## blackspot seabream
-sb <- readRDS(file.path(bp, "ss3sbr/example/sbr_jabba3_input.rds"))
-s3b <- as.data.frame(sb$ss3)[, c("year", "quant", "est", "lci", "uci")]
-sbr <- list(stock = "Blackspot seabream (Pagellus bogaraveo), GFCM GSA 1 and 3 (sbr.37.1-3)", catch = sb$catch, cpue = sb$cpue, se = sb$se,
-  info = list(assessment = "GFCM SS3 3.30.22 (2025 update, 1983-2024): two sexes, protandric hermaphrodite, M-at-age, h 0.7, ESP and MOR fleets and CPUE (2009-2024)",
-              catch = "total dead catch of both fleets, t", indices = "ESP and MOR fishery CPUE with input SEs; MOR down-weighted (SE x 1.5) in the guide (potential hyperstability)",
-              priors = list(r = c(0.157, 0.22), BmsyK = 0.4, lag = 4, rho = 0.82, note = "r = m x H_MSY from the age-structured equilibrium of the SS3 biology; lag = age of 50% mature females; GT 11.3"),
-              refpts = sb$ss3_refpts, forecast = sb$ss3_forecast, h = sb$h),
-  biology = sb$biology, ss3 = s3b)
-ss3_examples <- list(sol = sol, sbr = sbr)
+# second SS3 example (sbr) removed for now (15 Dec 2026); private backup in BioProcDyn ss3sbr/jabba3_backup_2026-12-15
+ss3_examples <- list(sol = sol)
 ## SPiCT stocks
 files <- c(nep = "nep.fu.32_inp_reconstructed.rds", aru = "aru.27.1234a_inp_final.rds", dab = "dab.27.22-32_inp_final.rds", cod = "cod.27.2.coastS_inp_final.rds")
 names_full <- c(nep = "nep FU32", aru = "aru.27.1234a", dab = "dab.27.22-32", cod = "cod.27.2.coastS")

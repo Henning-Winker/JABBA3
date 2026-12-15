@@ -125,7 +125,7 @@ jb3_optimise <- function(setup, nstart = 4, silent = TRUE){
     # compared on the full objective, so the grid itself never enters the result.
     if(is.finite(dat$maxC.int %||% NA) && is.null(setup$map$logK)){
       # grid 2 to ~170 x max catch, ratio 1.5 (12 points; ratio 1.2 with 25 points before 6 Dec 2026: same mode in 36
-      # benchmark fits incl. the seabream two-mode case, 3x faster). options(jabba3.kgrid.ratio = 1.2,
+      # benchmark fits incl. a two-mode case, 3x faster). options(jabba3.kgrid.ratio = 1.2,
       # jabba3.kgrid.starts = 2) restores the finer grid with two starts per point.
       kr <- getOption("jabba3.kgrid.ratio", 1.5)
       kg <- 2*kr^(0:ceiling(log(80)/log(kr)))
@@ -133,8 +133,8 @@ jb3_optimise <- function(setup, nstart = 4, silent = TRUE){
       p0 <- if(is.null(p0)) setup$par else { p0$obj$fn(p0$opt$par); p0$obj$env$parList(p0$opt$par, p0$obj$env$last.par.best)[names(setup$par)] }
       mp <- c(setup$map, list(logK = factor(NA)))
       # each grid point from the best fit so far and from the prior-median start (zero process deviations): the best
-      # fit can sit in a mode where process deviations in years without indices lift B above K (blackspot seabream
-      # GSA 1-3), and a profile started only from it never leaves that mode
+      # fit can sit in a mode where process deviations in years without indices lift B above K (e.g. a
+      # long catch series before the indices), and a profile started only from it never leaves that mode
       prof1 <- function(p){
         o <- tryCatch(RTMB::MakeADFun(f, p, random = setup$random, map = mp, silent = silent), error = function(e) NULL)
         op <- if(is.null(o)) NULL else tryCatch(suppressWarnings(stats::nlminb(o$par, o$fn, o$gr, control = list(iter.max = 500, eval.max = 1000))),
@@ -154,7 +154,7 @@ jb3_optimise <- function(setup, nstart = 4, silent = TRUE){
     }
     # near-deterministic start: fit with the process SD fixed at 0.02, then release it. The free optimiser can settle in a
     # mode where process deviations in years without indices lift B above K and leave the catch without effect; the
-    # catch-driven mode next to it can have a narrow basin that no K start reaches (blackspot seabream GSA 1-3)
+    # catch-driven mode next to it can have a narrow basin that no K start reaches
     if(dat$est.sdb && is.null(setup$map$logsdb)){
       p <- setup$par; p$logsdb <- log(0.02)
       o <- tryCatch(RTMB::MakeADFun(f, p, random = setup$random, map = c(setup$map, list(logsdb = factor(NA))), silent = silent), error = function(e) NULL)

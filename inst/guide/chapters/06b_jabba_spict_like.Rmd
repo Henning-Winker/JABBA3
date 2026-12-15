@@ -71,11 +71,7 @@ profile; a near-deterministic start (process SD fixed at 0.02, then released) is
 added as well. The lowest converged objective wins as usual. For Nephrops FU32
 (WKBMSYSPiCT3) this finds the mode at 5.6 × max catch, $B/B_{MSY}$ = 0.14 in 2023
 (SPiCT 5.8 ×, 0.13), where all other starts gave K → ∞ with a higher objective
-(11.0 against 14.0). For blackspot seabream (GFCM GSA 1 and 3), the free fit
-settled in a mode where process deviations before the first index year lifted
-biomass above K; the catch-driven mode (K about 5.5 × max catch) had a better
-objective (17.0 against 18.8) but a basin narrow enough to fall between coarser
-grid points. The starts add a few seconds to a fit. They are the default
+(11.0 against 14.0). The starts add a few seconds to a fit. They are the default
 with the one-sided K prior or none; with a two-sided K prior (e.g. `"jabba"`) the
 default start is `"prior"`: set `inits = "best"` explicitly when the fit looks
 suspicious.
@@ -101,7 +97,7 @@ in the data:
 |:---|:---|:---|:---|
 | Long catch from near unfished, indices later | `"gaps"` (JABBA-like) | near unfished: `bkinit = c(0.9, 0.246)` | tRFMO tuna and billfish (S. Atlantic swordfish) |
 | Catch and indices start together, stock already exploited | `"all"` (SPiCT-like) | weak: wide `bkinit` or `bbmsyinit` | ICES coastal and survey-based stocks (WKBMSYSPiCT3) |
-| Long or reconstructed catch before the first index | `"index"` (hybrid) | weak | Blackspot seabream, North Sea sole |
+| Long or reconstructed catch before the first index | `"index"` (hybrid) | weak | North Sea sole |
 | Years without catch | any + `jb3_data(catch.gaps = "estimate")` | as above | catch starting after the index |
 | Simulation testing, MSE | `"gaps"`, fixed catch SD | | fewer random effects, fast |
 
@@ -126,9 +122,8 @@ that belongs elsewhere: F, the process deviations, the production parameters and
 the initial depletion trade off against each other. Where only the catch is
 observed, nothing constrains that trade-off, and the model can compensate for a
 spurious early pattern elsewhere. The terminal years may still look fine, but the
-fit can become unstable (in the blackspot seabream example, `frw = "all"`
-produced an early rise of biomass above K before the first index year; `"index"`
-did not). That is why `"index"` is the sensible compromise when the catch series
+fit can become unstable, for example with an early rise of biomass above K before
+the first index year. That is why `"index"` is the sensible compromise when the catch series
 extends well before the indices.
 
 **Comparisons with age-structured assessments.** Integrated assessments such as
@@ -167,7 +162,7 @@ near the unfished state. Otherwise keep it weak, or state it as $B/B_{MSY}$ with
 `bbmsyinit` (chapter *Priors*), which keeps the initial status the same when the
 shape changes in a sensitivity run.
 
-## Three examples, one per mode
+## Examples
 
 **`"gaps"`: South Atlantic swordfish, the JABBA paper example.** Catch from 1950
 starting near unfished, CPUE indices from the 1970s–1990s: the tRFMO case. The
@@ -228,21 +223,6 @@ colnames(tl) <- paste(c("B/Bmsy", "F/Fmsy"), yl); round(tl, 2)   # SPiCT: B at t
 
 ```{r fig-spict-modes, echo = FALSE, out.width = "100%"}
 knitr::include_graphics("figures/spict_vs_jabba3_modes.png")
-```
-
-**`"index"`: blackspot seabream (GFCM GSA 1 and 3).** Catch from 1983, two
-fishery CPUE indices from 2009 only, compared with the 2025 SS3 assessment on the
-GFCM reference points ($B_{tgt} = B_{35}$; JABBA3: 0.35 K). With the rebuilding
-protocol (lag 4 + AR(1) 0.82), `"index"` follows SS3 in both biomass and
-fishing mortality ($B/B_{tgt}$ 2024 0.08 against 0.06; $F/F_{tgt}$ 1.91 against
-2.00). `"all"` produces the spurious early pattern discussed above, a rise of
-biomass to 3.7 $B_{tgt}$ before the first index year; `"gaps"` places F about
-30% below SS3 ($F/F_{tgt}$ 1.40). The data, code and SS3 comparison are in
-BioProcDyn (`ss3sbr/example`); the inputs, priors, SS3 trajectories and the GFCM
-forecast table are in `data(ss3_examples)` (element `sbr`).
-
-```{r fig-sbr-modes, echo = FALSE, out.width = "100%"}
-knitr::include_graphics("figures/fig_sbr_frw_modes.png")
 ```
 
 ## What changed from JABBA
@@ -360,14 +340,12 @@ reference assessment:
 
 | Stock (reference) | Reference | No prior | `"jabba"` (8 ×, CV 1) | `"half8"` (default) | `"half8"`, `K.cv = 0.3` |
 |---|---|---|---|---|---|
-| Blackspot seabream (SS3) | 8.1 | 10.5 | 9.6 | 9.0 | 8.6 |
 | North Sea sole (SS3) | 6.7 | 12.3 | 10.6 | 9.7 | 9.2 |
 | Nephrops FU32 (SPiCT) | 5.8 | 5.6 | 5.7 | 5.6 | 5.6 |
 | Anglerfish aru.27.1234a (SPiCT) | 6.2 | 6.5 | 6.8 | 6.3 | 6.5 |
 
 In full fits, the default leaves the SPiCT-type fits of Nephrops and anglerfish
-unchanged, gives blackspot seabream $B/B_{MSY}$ 0.07 and $F/F_{MSY}$ 2.11 (SS3
-0.08 and 1.65; two-sided `"jabba"`: 0.07 and 2.16), and turns the JABBA-like fit
+unchanged and turns the JABBA-like fit
 of Nephrops FU32 from $B/B_{MSY}$ 1.48 (two-sided 6 × prior) to 0.13 (SPiCT
 0.12): the two-sided prior pushed K up, the one-sided prior does not.
 

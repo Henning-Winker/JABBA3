@@ -3,17 +3,16 @@
 \docType{data}
 \name{ss3_examples}
 \alias{ss3_examples}
-\title{Two SS3 assessments with JABBA3 inputs: North Sea sole and blackspot seabream}
+\title{SS3 assessment with JABBA3 inputs: North Sea sole}
 \format{
-list with elements \code{sol} and \code{sbr}, each a list with
+list with element \code{sol}, a list with
 \describe{
   \item{stock}{stock name}
   \item{catch}{data.frame(year, catch): total dead catch (t)}
   \item{cpue, se}{data.frames (year, one column per index) of the indices and their log-scale SEs}
   \item{info}{assessment summary, catch and index definitions, the priors used in the guide (\code{r} as
     c(median, log.sd), \code{BmsyK}, \code{lag} = age at 50\% maturity, \code{rho} = exp(-2.2/GT)), SS3 reference
-    points (\code{refpts}), steepness \code{h} and, for \code{sbr}, the GFCM short-term forecast table
-    (\code{forecast}: catch and B/Btgt in 2027 and 2030 by F scenario)}
+    points (\code{refpts}) and steepness \code{h}}
   \item{biology}{biology and selectivity at age from the SS3 model}
   \item{ss3}{SS3 trajectories: data.frame(year, quant = "B/Bmsy", "F/Fmsy" or "B/K", est, lci, uci), with 95\% CIs}
 }
@@ -22,12 +21,10 @@ list with elements \code{sol} and \code{sbr}, each a list with
 ss3_examples
 }
 \description{
-JABBA3 inputs and the SS3 "truth" for two stocks used in the user guide to compare JABBA3 with an integrated
+JABBA3 inputs and the SS3 "truth" for a stock used in the user guide to compare JABBA3 with an integrated
 age-structured assessment. North Sea sole (\code{sol}, ICES sol.27.4) is a fully age-structured SS3 with empirical
-weight-at-age, a catch series from 1957 and two surveys from 1990. Blackspot seabream (\code{sbr}, GFCM GSA 1 and 3,
-sbr.37.1-3) is an ASPM-like SS3 (two sexes, protandric hermaphrodite) with catch from 1983 and two fishery CPUE
-series from 2009. Built by \code{data-raw/ss3_spict_examples.R} from the BioProcDyn analyses (\code{ss3sol},
-\code{ss3sbr}); indices were extracted from the SS3 output with \code{ss3diags2::ss2jabba3}.
+weight-at-age, a catch series from 1957 and two surveys from 1990. Built by \code{data-raw/ss3_spict_examples.R} from
+the BioProcDyn analysis (\code{ss3sol}); indices were extracted from the SS3 output with \code{ss3diags2::ss2jabba3}.
 }
 \examples{
 data(ss3_examples)

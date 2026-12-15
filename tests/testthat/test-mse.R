@@ -59,8 +59,11 @@ test_that("jabba3.sa() and jabba3.hcr() work as mse est/hcr steps", {
 })
 
 test_that("jb3_warmup() warm starts reproduce the multi-start mode with one start", {
-  data(ss3_examples, package = "JABBA3")
-  x <- ss3_examples$sbr; se <- x$se; se$MOR <- se$MOR*2
+  # needs the sbr example (removed from the package for now; private backup in BioProcDyn
+  # ss3sbr/jabba3_backup_2026-12-15/ss3_examples_sbr.rds): set JABBA3_SBR_RDS to that file to run this test
+  f <- Sys.getenv("JABBA3_SBR_RDS")
+  skip_if_not(nzchar(f) && file.exists(f), "sbr example not available")
+  x <- readRDS(f); se <- x$se; se$MOR <- se$MOR*2
   n <- nrow(x$catch); y0 <- x$catch$year[n - 3]
   sub <- function(df, y) df[df$year <= y, ]
   d0 <- jb3_data(sub(x$catch, y0), sub(x$cpue, y0), sub(se, y0))

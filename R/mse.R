@@ -33,7 +33,7 @@
 #' @param nstart number of optimiser starts per fit
 #' @param inits starting values when \code{model$inits} is \code{NULL}: \code{"best"} (default, \code{jabba3()}'s
 #'   multi-start with a K profile, about 1 s per fit) or \code{"prior"} (one start from the prior medians, about 0.1 s,
-#'   but can settle in the wrong K mode: blackspot seabream B/Bmsy 0.69 instead of 0.12, objective +5) or
+#'   but can settle in the wrong K mode, e.g. with a long catch series before the indices) or
 #'   \code{"spict"}. Fits that do not converge are refitted with \code{"best"}.
 #' @param warmup warm starts: \code{"auto"} (default) tunes each iteration once with \code{inits} (the multi-start search)
 #'   on the data of the first management year and then starts every later fit from the tuning fit's mode with a single
